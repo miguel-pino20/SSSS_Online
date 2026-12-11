@@ -51,6 +51,7 @@ def configurar_descubrimiento(carpeta, ip_rival):
     if archivo.is_file():
         anterior = archivo.read_bytes()
         if anterior == destino:
+            print(f"SSSS ya está configurado para {ip_rival}.", flush=True)
             return
         respaldo = archivo.with_suffix(".txt.antes-del-auxiliar")
         if not respaldo.exists():
