@@ -1,0 +1,35 @@
+AUXILIAR PARA DOS JUGADORES DE SSSS
+
+En ambos equipos hace falta Python 3.8 o posterior y WireGuard.
+Windows: https://www.wireguard.com/install/
+Fedora: sudo dnf install wireguard-tools
+CachyOS: sudo pacman -S wireguard-tools
+
+1. Usen ambos la misma versión del ZIP. Con SSSS cerrado y la red
+   ZeroTier del juego desconectada, ejecuten Iniciar-Linux.sh o
+   Iniciar-Windows.bat.
+2. El anfitrión elige A y comparte el código. El invitado elige B
+   y escribe el código. Si se pide la ubicación del juego, indiquen
+   la carpeta que contiene SSSS.exe.
+3. Al confirmar el enlace directo, el auxiliar genera las claves,
+   intercambia únicamente la clave pública y crea el perfil ssss.conf.
+   El auxiliar escribe la IP virtual del rival en custom_broadcasts.txt.
+   Si ese archivo ya existía, guarda el original con el sufijo
+   .antes-del-auxiliar. Mantengan abierto el auxiliar.
+4. Activen el perfil que indicó el auxiliar. En Windows, importen
+   ssss.conf en WireGuard y actívenlo. Si ya importaron una versión de
+   ese perfil, desactívenla y sustitúyanla por la recién generada.
+   En Linux, copien a otra terminal el comando wg-quick up que aparece.
+   Confirmen que WireGuard muestra un handshake reciente en ambos
+   equipos. En Linux, usen: sudo wg show ssss
+5. Abran SSSS. A crea la sala dentro del juego y B la busca.
+   Conserven listen_port=47584 en ambas copias y permitan ese puerto
+   TCP y UDP por la interfaz del túnel en el firewall local.
+
+Al terminar, desactiven el perfil. En Linux, usen el mismo comando
+que mostró el auxiliar, cambiando up por down. Luego cierren el
+auxiliar. Para volver a ZeroTier, restauren custom_broadcasts.txt
+desde el respaldo .antes-del-auxiliar y reconecten esa red.
+
+El perfil generado contiene la clave privada. Cada jugador debe
+conservar su propio archivo. Solo compartan el ZIP y el código de sala.

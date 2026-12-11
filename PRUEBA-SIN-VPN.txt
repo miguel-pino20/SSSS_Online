@@ -1,0 +1,19 @@
+PRUEBA DE DESCUBRIMIENTO SIN VPN
+
+1. En ambos equipos, cierren SSSS y el auxiliar anterior.
+   Desactiven los túneles ZeroTier y WireGuard usados para SSSS.
+2. Ambos ejecuten Descubrir-Linux.sh o Descubrir-Windows.bat.
+   El anfitrión elige A y comparte el código. El invitado elige B.
+3. Cuando ambos vean «UDP directo confirmado», abran SSSS.
+   A crea la sala en el juego. B pulsa Buscar sala.
+4. Anoten si ambos auxiliares muestran «Primer paquete UDP del
+   rival» y si SSSS muestra la sala. Esta prueba transporta UDP;
+   la conexión TCP necesaria para la sesión queda pendiente.
+5. Cierren SSSS y luego el auxiliar con Ctrl+C. Al salir, el auxiliar
+   restaura configs.main.ini y custom_broadcasts.txt. Si se fuerza
+   el cierre, restauren los originales desde los archivos con sufijo
+   .antes-proxy antes de volver a iniciar el juego.
+
+Jellymangel solo comparte las direcciones. Los paquetes de prueba
+viajan directamente entre ambas PCs. No hace falta WireGuard ni
+instalar paquetes adicionales aparte de Python 3.8 o posterior.

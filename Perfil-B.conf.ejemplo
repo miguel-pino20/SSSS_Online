@@ -1,0 +1,11 @@
+[Interface]
+PrivateKey = TU_CLAVE_PRIVADA
+Address = 10.203.75.2/30
+ListenPort = 51820
+MTU = 1280
+
+[Peer]
+PublicKey = CLAVE_PUBLICA_DEL_RIVAL
+AllowedIPs = 10.203.75.1/32
+Endpoint = 127.0.0.1:51821
+PersistentKeepalive = 5
