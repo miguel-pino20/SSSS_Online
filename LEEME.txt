@@ -1,13 +1,24 @@
 AUXILIAR PARA DOS JUGADORES DE SSSS
 
+CON ZEROTIER
+
+Con ambos equipos en la misma red de ZeroTier, cierren SSSS y Descubrir.
+En Windows, abran Iniciar-Windows.bat para configurar 192.168.158.12
+como IP del anfitrión. El anfitrión configura la IP de ZeroTier de B
+en su propio steam_settings/custom_broadcasts.txt. Dejen
+listen_port=47584 en ambas copias y abran el juego directamente.
+
+CON WIREGUARD
+
 En ambos equipos hace falta Python 3.8 o posterior y WireGuard.
 Windows: https://www.wireguard.com/install/
 Fedora: sudo dnf install wireguard-tools
 CachyOS: sudo pacman -S wireguard-tools
 
 1. Usen ambos la misma versión del ZIP. Con SSSS cerrado y la red
-   ZeroTier del juego desconectada, ejecuten Iniciar-Linux.sh o
-   Iniciar-Windows.bat.
+   ZeroTier del juego desconectada, ejecuten Iniciar-Linux.sh
+   en Linux. En Windows, ejecuten py -3 auxiliar_ssss.py desde
+   la carpeta del auxiliar.
 2. El anfitrión elige A y comparte el código. El invitado elige B
    y escribe el código. Si se pide la ubicación del juego, indiquen
    la carpeta que contiene SSSS.exe.

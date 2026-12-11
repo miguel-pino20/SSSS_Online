@@ -1,6 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if "%~1"=="" (
+    call "%~dp0Configurar-ZeroTier-Windows.bat"
+    exit /b
+)
 py -3 -c "import sys" >nul 2>&1
 if not errorlevel 1 goto usar_py
 python -c "import sys" >nul 2>&1
