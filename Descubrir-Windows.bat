@@ -1,11 +1,11 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-py -3 -c "import sys" >nul 2>&1
+py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
 if not errorlevel 1 goto usar_py
-python -c "import sys" >nul 2>&1
+python -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
 if not errorlevel 1 goto usar_python
-echo Se necesita Python 3.8 o posterior.
+echo Se necesita Python 3.10 o posterior.
 set "resultado=1"
 goto fin
 
