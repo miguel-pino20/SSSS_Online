@@ -43,9 +43,11 @@ def localizar_juego(ruta):
     return carpeta
 
 
-def configurar_descubrimiento(carpeta, jugador):
+def configurar_descubrimiento(carpeta, ip_rival):
     archivo = carpeta / "steam_settings" / "custom_broadcasts.txt"
-    destino = (IP_RIVAL[jugador] + "\n").encode("ascii")
+    if archivo.with_name(archivo.name + ".antes-proxy").exists():
+        raise OSError("Cierra Descubrir con Ctrl+C y verifica que se restauró la configuración.")
+    destino = (str(ip_rival) + "\n").encode("ascii")
     if archivo.is_file():
         anterior = archivo.read_bytes()
         if anterior == destino:
@@ -55,7 +57,7 @@ def configurar_descubrimiento(carpeta, jugador):
             with respaldo.open("xb") as copia:
                 copia.write(anterior)
     archivo.write_bytes(destino)
-    print(f"Descubrimiento de SSSS configurado para {IP_RIVAL[jugador]}.", flush=True)
+    print(f"Descubrimiento de SSSS configurado para {ip_rival}.", flush=True)
 
 
 def generar_claves():
@@ -156,9 +158,16 @@ def main():
     parser.add_argument("--juego", help="Carpeta de SSSS.exe")
     parser.add_argument("--crear", action="store_true")
     parser.add_argument("--unirse", metavar="CODIGO")
+    parser.add_argument("--zerotier", metavar="IP_RIVAL",
+                        help="Configura SSSS para la IP de ZeroTier del otro jugador")
     args = parser.parse_args()
 
     try:
+        if args.zerotier:
+            ip_rival = ipaddress.IPv4Address(args.zerotier)
+            configurar_descubrimiento(localizar_juego(args.juego), ip_rival)
+            return 0
+
         jugador = "A" if args.crear else "B" if args.unirse else input(
             "A para crear la sala del auxiliar o B para unirte: "
         ).strip().upper()
@@ -175,7 +184,7 @@ def main():
 
         def preparar_partida(publica_rival):
             perfil = guardar_perfil(jugador, privada, publica_rival, args.proxy, args.wireguard)
-            configurar_descubrimiento(carpeta, jugador)
+            configurar_descubrimiento(carpeta, IP_RIVAL[jugador])
             print(f"UDP directo confirmado. Perfil generado en:\n{perfil}", flush=True)
             if os.name == "nt":
                 print("Importa ese archivo en WireGuard y activa el túnel ssss.", flush=True)
