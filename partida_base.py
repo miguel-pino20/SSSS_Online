@@ -88,8 +88,10 @@ def instalar_si_falta(carpeta, online):
         instalar_partida(destino, online, reemplazar=False)
 
 
-def instalar_partida(destino, online, reemplazar):
+def instalar_partida(destino, online, reemplazar, *, solo_monedas=False):
     datos, origen = obtener_partida(online)
+    if solo_monedas and not destino.is_file():
+        raise ValueError("Abre SSSS una vez para crear tu partida y ciérralo antes de aplicar las monedas.")
     destino.parent.mkdir(parents=True, exist_ok=True)
     temporal = None
     respaldo = None
@@ -97,14 +99,25 @@ def instalar_partida(destino, online, reemplazar):
         with tempfile.NamedTemporaryFile(dir=destino.parent, delete=False) as archivo:
             temporal = Path(archivo.name)
             archivo.write(datos)
-        try:
-            os.link(temporal, destino)
-        except FileExistsError:
+        if not solo_monedas:
+            try:
+                os.link(temporal, destino)
+                return f"Partida instalada desde {origen}."
+            except FileExistsError:
+                pass
+        if destino.exists() or solo_monedas:
             if not reemplazar:
                 return
             anterior = destino.read_bytes()
-            datos = adaptar_tienda(anterior, datos)
+            if solo_monedas:
+                if len(anterior) != TAM:
+                    raise ValueError("El tamaño de tu partida es desconocido.")
+                datos = anterior[:24976] + datos[24976:24984] + anterior[24984:]
+            else:
+                datos = adaptar_tienda(anterior, datos)
             if anterior == datos:
+                if solo_monedas:
+                    return "La partida ya tiene el saldo del paquete."
                 return "Las monedas y la tienda ya coinciden con la partida base."
             temporal.write_bytes(datos)
             with tempfile.NamedTemporaryFile(dir=destino.parent, prefix=NOMBRE + ".",
@@ -113,6 +126,8 @@ def instalar_partida(destino, online, reemplazar):
                 copia.write(anterior)
             temporal.replace(destino)
         mensaje = f"Partida instalada desde {origen}."
+        if solo_monedas:
+            mensaje = "Se aplicó el saldo de 99.999.999 monedas."
         if respaldo:
             mensaje += f" Respaldo de tu partida anterior: {respaldo}"
         return mensaje

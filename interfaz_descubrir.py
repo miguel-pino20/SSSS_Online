@@ -259,9 +259,12 @@ class Ventana:
         self.boton_partida = ttk.Button(vista, text="Descargar e instalar partida base",
                                         command=self.instalar_guardado)
         self.boton_partida.grid(row=3, column=0, sticky="w", pady=(14, 0))
+        self.boton_monedas = ttk.Button(vista, text="Aplicar 99.999.999 monedas",
+                                        command=lambda: self.instalar_guardado(solo_monedas=True))
+        self.boton_monedas.grid(row=4, column=0, sticky="w", pady=(8, 0))
         self.boton_restaurar = ttk.Button(vista, text="Restaurar configuración de sala",
                                          command=self.restaurar_sala)
-        self.boton_restaurar.grid(row=4, column=0, sticky="w", pady=(8, 0))
+        self.boton_restaurar.grid(row=5, column=0, sticky="w", pady=(8, 0))
         self.mostrar_modo()
         return vista
 
@@ -310,27 +313,33 @@ class Ventana:
             self.detalle.set("Configuración del juego lista.")
         self.controles()
 
-    def instalar_guardado(self):
+    def instalar_guardado(self, *, solo_monedas=False):
         try:
             if not self.ruta.get().strip():
                 raise ValueError("Selecciona la carpeta que contiene SSSS.exe.")
             destino = destino_partida(localizar_juego(self.ruta.get()) / "steam_settings")
             reemplazar = destino.exists()
+            if solo_monedas and not reemplazar:
+                raise ValueError("Abre SSSS una vez para crear tu partida y luego ciérralo.")
         except Exception as error:
             messagebox.showerror("Partida base", str(error), parent=self.raiz)
             return
         aviso = ("Cierra SSSS. Se instalará la partida base. "
                  "Si se modifica tu partida, se guardará una copia.")
-        if not messagebox.askyesno("Instalar partida base", aviso + "\n\n¿Instalar ahora?",
+        titulo = "Aplicar monedas" if solo_monedas else "Instalar partida base"
+        if solo_monedas:
+            aviso = "Cierra SSSS. Se aplicará el saldo del paquete y se guardará un respaldo."
+        if not messagebox.askyesno(titulo, aviso + "\n\n¿Continuar?",
                                    default=messagebox.NO, parent=self.raiz):
             return
         self.instalando_partida = True
         self.controles()
-        self.estado.set("Instalando partida base…")
+        self.estado.set("Aplicando monedas…" if solo_monedas else "Instalando partida base…")
 
         def trabajar():
             try:
-                resultado = instalar_partida(destino, online=True, reemplazar=reemplazar)
+                resultado = instalar_partida(destino, online=True, reemplazar=reemplazar,
+                                            solo_monedas=solo_monedas)
                 resultado = resultado or "Se conservó una partida creada durante la instalación."
                 self.eventos.put(("partida_instalada", resultado))
             except Exception as error:
@@ -609,6 +618,7 @@ class Ventana:
         ocupada = self.activa or self.vinculando or self.entrando or self.cerrando or self.instalando_partida
         self.boton_restaurar.state(["disabled" if ocupada else "!disabled"])
         lista = self.ruta_preparada is not None and not ocupada
+        self.boton_monedas.state(["!disabled" if lista else "disabled"])
         self.boton_partida.state(["!disabled" if lista else "disabled"])
         online = self.modo.get() == "online"
         habilitar_sala = "!disabled" if online and self.perfil is not None and lista else "disabled"
