@@ -8,7 +8,8 @@ import secrets
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from auxiliar_ssss import INSTALACION_LINUX, RUTA_GUARDADA
+from auxiliar_ssss import INSTALACION_LINUX, RUTA_GUARDADA, localizar_juego
+from partida_base import destino_partida, instalar_partida
 from descubrimiento_sin_vpn import ejecutar_lan, ejecutar_sala
 from discord_cliente import (
     archivo_sesion, descargar_avatar, guardar_sesion, mantener_directorio, recuperar_sesion,
@@ -50,6 +51,7 @@ class Ventana:
         self.cancelacion = Event()
         self.activa = False
         self.vinculando = False
+        self.instalando_partida = False
         self.entrando = False
         self.cerrando = False
         self.perfil = None
@@ -79,11 +81,14 @@ class Ventana:
                                  if es_lan else mensaje_api or "Vincula Discord para usar tu perfil de SSSS.")
         self.identidad = tk.StringVar(value="Discord sin vincular")
         self.detalle = tk.StringVar()
+        self.rutas_conexion = tk.StringVar()
         self.publicar_sala = tk.BooleanVar(value=True)
         self.capacidad = tk.StringVar(value="4")
         self.estado_salas = tk.StringVar(value="Vincula Discord para ver las salas disponibles.")
 
         raiz.title("SSSS Online")
+        icono = Path(__file__).resolve().parent / "recursos" / "ssss-online.png"
+        raiz.iconphoto(True, tk.PhotoImage(master=raiz, file=str(icono)))
         raiz.minsize(595, 635)
         raiz.protocol("WM_DELETE_WINDOW", self.cerrar)
         estilo = ttk.Style(raiz)
@@ -146,6 +151,8 @@ class Ventana:
         self.detener = ttk.Button(encabezado, text="Finalizar sesión", command=self.cancelar)
         self.detener.pack(side="right")
         ttk.Label(estado, textvariable=self.aviso, wraplength=505).pack(anchor="w", pady=(4, 0))
+        ttk.Label(estado, textvariable=self.rutas_conexion, style="Detalle.TLabel",
+                  wraplength=505).pack(anchor="w", pady=(5, 0))
         ttk.Label(estado, textvariable=self.detalle, style="Detalle.TLabel",
                   wraplength=505).pack(anchor="w", pady=(5, 0))
 
@@ -240,8 +247,39 @@ class Ventana:
         self.activar_lan = ttk.Button(self.opciones_lan, text="Preparar red local",
                                       style="Principal.TButton", command=self.iniciar_lan)
         self.activar_lan.grid(row=1, column=0, sticky="w", pady=(10, 0))
+        self.boton_partida = ttk.Button(vista, text="Descargar e instalar partida base",
+                                        command=self.instalar_guardado)
+        self.boton_partida.grid(row=3, column=0, sticky="w", pady=(14, 0))
         self.mostrar_modo()
         return vista
+
+    def instalar_guardado(self):
+        try:
+            if not self.ruta.get().strip():
+                raise ValueError("Selecciona la carpeta que contiene SSSS.exe.")
+            destino = destino_partida(localizar_juego(self.ruta.get()) / "steam_settings")
+            reemplazar = destino.exists()
+        except Exception as error:
+            messagebox.showerror("Partida base", str(error), parent=self.raiz)
+            return
+        aviso = "Cierra el juego antes de continuar."
+        if reemplazar:
+            aviso += " Se guardará una copia de tu partida actual antes de reemplazarla."
+        if not messagebox.askyesno("Instalar partida base", aviso + "\n\n¿Instalar ahora?",
+                                   default=messagebox.NO, parent=self.raiz):
+            return
+        self.instalando_partida = True
+        self.controles()
+        self.estado.set("Instalando partida base…")
+
+        def trabajar():
+            try:
+                resultado = instalar_partida(destino, online=True, reemplazar=reemplazar)
+                resultado = resultado or "Se conservó una partida creada durante la instalación."
+                self.eventos.put(("partida_instalada", resultado))
+            except Exception as error:
+                self.eventos.put(("partida_error", str(error)))
+        Thread(target=trabajar).start()
 
     def mostrar_modo(self):
         if self.modo.get() == "lan":
@@ -512,7 +550,8 @@ class Ventana:
             self.eventos.put(("fin", error))
 
     def controles(self):
-        ocupada = self.activa or self.vinculando or self.entrando or self.cerrando
+        ocupada = self.activa or self.vinculando or self.entrando or self.cerrando or self.instalando_partida
+        self.boton_partida.state(["disabled" if ocupada else "!disabled"])
         online = self.modo.get() == "online"
         habilitar_sala = "!disabled" if online and self.perfil is not None and not ocupada else "disabled"
         self.discord.state(["!disabled" if online and self.api and self.perfil is None and not ocupada
@@ -548,6 +587,17 @@ class Ventana:
     def cerrar(self):
         if self.cerrando:
             return
+        if self.activa and not self.cancelacion.is_set():
+            if self.codigo_creado.get():
+                aviso = "Tienes una sala creada."
+            elif self.codigo_activo:
+                aviso = "Estás participando en una sala."
+            else:
+                aviso = "La sesión de red local está activa."
+            if not messagebox.askyesno("Salir de SSSS Online",
+                                       f"{aviso} ¿Quieres salir de SSSS Online?",
+                                       default=messagebox.NO, parent=self.raiz):
+                return
         if self.activa:
             self.cerrando = True
             self.cancelar()
@@ -576,7 +626,12 @@ class Ventana:
             if evento == "directorio_cerrado":
                 self.raiz.destroy()
                 return
-            if evento == "discord_aviso":
+            if evento in ("partida_instalada", "partida_error"):
+                self.instalando_partida = False
+                self.controles()
+                self.estado.set("Partida base" if evento == "partida_instalada" else "Error al instalar la partida")
+                self.aviso.set(texto)
+            elif evento == "discord_aviso":
                 self.aviso.set(texto)
             elif evento in ("discord_error", "discord_perfil"):
                 self.vinculando = False
@@ -620,6 +675,7 @@ class Ventana:
                 self.codigo_creado.set("")
                 self.codigo_activo = ""
                 self.detalle.set("")
+                self.rutas_conexion.set("")
                 if self.cerrando:
                     if texto:
                         messagebox.showerror("No se pudo finalizar la sesión", texto, parent=self.raiz)
@@ -633,6 +689,8 @@ class Ventana:
             elif not self.cancelacion.is_set():
                 if evento == "detalle":
                     self.detalle.set(texto)
+                elif evento == "rutas":
+                    self.rutas_conexion.set(texto)
                 elif evento == "ocupacion":
                     if self.anuncio_sala and texto > 0:
                         self.anuncio_sala["jugadores"] = texto

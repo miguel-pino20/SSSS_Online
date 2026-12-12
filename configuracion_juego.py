@@ -10,13 +10,17 @@ CONECTIVIDAD = b"[main::connectivity]"
 
 
 def ajustar_conectividad(contenido, clave, valor):
+    return ajustar_opcion(contenido, CONECTIVIDAD, clave, valor)
+
+
+def ajustar_opcion(contenido, encabezado, clave, valor):
     linea = clave + b"=" + valor
     salto = b"\r\n" if b"\r\n" in contenido else b"\n"
-    seccion = re.search(rb"(?im)^(?:\xef\xbb\xbf)?\[main::connectivity\][ \t]*\r?$",
+    seccion = re.search(rb"(?im)^(?:\xef\xbb\xbf)?" + re.escape(encabezado) + rb"[ \t]*\r?$",
                         contenido)
     if seccion is None:
         prefijo = contenido.rstrip(b"\r\n") + salto * 2 if contenido else b""
-        return prefijo + CONECTIVIDAD + salto + linea + salto
+        return prefijo + encabezado + salto + linea + salto
 
     inicio = contenido.find(b"\n", seccion.start())
     if inicio == -1:
@@ -80,6 +84,13 @@ def guardar_ajuste(archivo, anterior, nuevo, sufijo):
             ruta_temporal.unlink(missing_ok=True)
 
 
+def configurar_idioma(carpeta):
+    archivo = carpeta / "configs.user.ini"
+    anterior = archivo.read_bytes() if archivo.exists() else b""
+    nuevo = ajustar_opcion(anterior, b"[user::general]", b"language", b"spanish")
+    guardar_ajuste(archivo, anterior, nuevo, ".antes-idioma")
+
+
 def configurar_online(carpeta):
     config = carpeta / "configs.main.ini"
     estadisticas = carpeta / "stats.json"
@@ -97,3 +108,4 @@ def configurar_online(carpeta):
     ini_nuevo = ajustar_conectividad(ini_anterior, b"share_leaderboards_over_network", b"1")
     guardar_ajuste(estadisticas, stats_anteriores, stats_nuevas, ".antes-ssss-online")
     guardar_ajuste(config, ini_anterior, ini_nuevo, ".antes-ssss-online")
+    configurar_idioma(carpeta)

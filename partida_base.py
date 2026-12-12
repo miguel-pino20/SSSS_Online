@@ -1,0 +1,121 @@
+"""Instalación inicial del guardado de SSSS en Windows y prefijos Wine."""
+import configparser
+import getpass
+import hashlib
+import os
+from pathlib import Path, PureWindowsPath
+import tempfile
+
+from perfil_discord import abrir_https, url_api_configurada
+
+NOMBRE = "SSSS-SAVEDATA0"
+TAM = 25336
+HUELLA = "dc6c1b046c62f40dcf91bfb066d0aabfffda6aab3be1abc3e98633d67d9afb79"
+RECURSO = Path(__file__).resolve().parent / "recursos" / NOMBRE
+
+
+def destino_partida(carpeta):
+    ini = configparser.ConfigParser(interpolation=None, strict=False)
+    ini.read(carpeta / "configs.user.ini", encoding="utf-8-sig")
+    valor = ini.get("user::saves", "local_save_path", fallback="").strip()
+    if os.name == "nt":
+        base = Path(os.path.expandvars(valor)) if valor else Path(os.environ["APPDATA"]) / "GSE Saves"
+        if not base.is_absolute():
+            base = carpeta.parent / base
+    else:
+        unidad = next((p for p in carpeta.resolve().parents if p.name == "drive_c"), None)
+        if unidad is None:
+            raise ValueError("No se pudo identificar el prefijo Wine de la partida.")
+        ruta = PureWindowsPath(valor)
+        if not valor:
+            usuarios = unidad / "users"
+            usuario = next((usuarios / u for u in (getpass.getuser(), "steamuser")
+                            if (usuarios / u).is_dir()), None)
+            if usuario is None:
+                raise ValueError("No se encontró el usuario de Wine para instalar la partida.")
+            base = usuario / "AppData/Roaming/GSE Saves"
+        elif ruta.drive.upper() == "C:" and ruta.is_absolute():
+            base = unidad.joinpath(*ruta.parts[1:])
+        elif ruta.anchor:
+            raise ValueError("La ruta de guardado requiere otra unidad de Wine.")
+        else:
+            base = carpeta.parent.joinpath(*ruta.parts)
+    carpeta_remote = base / "348710" / "remote"
+    if carpeta_remote.is_dir():
+        candidatos = [p for p in carpeta_remote.iterdir() if p.name.casefold() == NOMBRE.casefold()]
+        if len(candidatos) > 1:
+            raise ValueError("Hay dos guardados con el mismo nombre en " + str(carpeta_remote))
+        if candidatos:
+            return candidatos[0]
+    return carpeta_remote / NOMBRE
+
+
+def adaptar_tienda(anterior, base):
+    # Mismos intervalos y excepciones que adaptar_partida.ps1 del paquete.
+    if len(anterior) != TAM:
+        if anterior:
+            raise ValueError("El tamaño de tu partida es desconocido. Se conservó el archivo.")
+        return base
+    resultado = bytearray(anterior)
+    resultado[19332:25334] = base[19332:25334]
+    for indice in (19444, 19716, 19820, 20020, 20148, 20508, 20532, 20588, 20700, 20724):
+        resultado[indice] = anterior[indice]
+    for inicio in (14476, 14936):
+        resultado[inicio:inicio + 8] = base[inicio:inicio + 8]
+    return bytes(resultado)
+
+
+def obtener_partida(online):
+    datos = None
+    api = url_api_configurada() if online else ""
+    if api:
+        try:
+            with abrir_https(api + "/v1/partida-base", timeout=4) as respuesta:
+                datos = respuesta.read(TAM + 1)
+        except OSError:
+            pass
+    origen = "el servidor" if datos is not None else "la copia incluida"
+    if datos is None:
+        datos = RECURSO.read_bytes()
+    if len(datos) != TAM or hashlib.sha256(datos).hexdigest() != HUELLA:
+        raise ValueError("La partida base no coincide con el archivo del paquete.")
+    return datos, origen
+
+
+def instalar_si_falta(carpeta, online):
+    destino = destino_partida(carpeta)
+    if not destino.exists():
+        instalar_partida(destino, online, reemplazar=False)
+
+
+def instalar_partida(destino, online, reemplazar):
+    datos, origen = obtener_partida(online)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    temporal = None
+    respaldo = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=destino.parent, delete=False) as archivo:
+            temporal = Path(archivo.name)
+            archivo.write(datos)
+        try:
+            os.link(temporal, destino)
+        except FileExistsError:
+            if not reemplazar:
+                return
+            anterior = destino.read_bytes()
+            datos = adaptar_tienda(anterior, datos)
+            if anterior == datos:
+                return "Las monedas y la tienda ya coinciden con la partida base."
+            temporal.write_bytes(datos)
+            with tempfile.NamedTemporaryFile(dir=destino.parent, prefix=NOMBRE + ".",
+                                             suffix=".respaldo", delete=False) as copia:
+                respaldo = Path(copia.name)
+                copia.write(anterior)
+            temporal.replace(destino)
+        mensaje = f"Partida instalada desde {origen}."
+        if respaldo:
+            mensaje += f" Respaldo de tu partida anterior: {respaldo}"
+        return mensaje
+    finally:
+        if temporal:
+            temporal.unlink(missing_ok=True)

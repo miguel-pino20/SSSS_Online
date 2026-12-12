@@ -17,6 +17,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from prueba_udp_directa import RutaRival, leer_miembros
+
 PREFIJO = b"SSSS-DIRECTO2"
 SILENCIO_MAXIMO = 30
 TAM_BLOQUE = 16 * 1024
@@ -25,6 +27,7 @@ CABECERA = Struct("!H")
 FIN = 0
 ACUSE = 65535
 MAX_CONEXIONES = 16
+ESPERA_RUTA_LOCAL = 1.25
 
 
 def configuracion_quic(cliente):
@@ -111,6 +114,7 @@ class QuicSala(QuicConnectionProtocol):
             self.sala.quic = self
             self.sala.listo.set()
             self.sala.informar("listo", "Enlace directo listo. Abre SSSS para probar UDP y TCP.")
+            self.sala.informar("rutas", self.sala.resumen_ruta())
         elif isinstance(evento, events.ConnectionTerminated) and self.sala.quic is self:
             self.sala.terminado.set()
         elif isinstance(evento, events.StreamReset):
@@ -129,13 +133,18 @@ class QuicSala(QuicConnectionProtocol):
 
 class RedSala(asyncio.DatagramProtocol):
     def __init__(self, rival, juego, jugador, codigo, informar, puesto_rival=None):
-        self.rival = rival
+        self.rutas = rival if isinstance(rival, RutaRival) else None
+        self.rival = None if self.rutas else rival
+        self.elegida = None
+        self.publica_confirmada = None
         self.juego = juego
         self.informar = informar
         self.clave = bytes.fromhex(codigo)
         self.cabecera = PREFIJO + jugador.encode("ascii")
         puesto_rival = puesto_rival or ("B" if jugador == "A" else "A")
         self.cabecera_rival = PREFIJO + puesto_rival.encode("ascii")
+        self.puesto = jugador.encode("ascii")
+        self.puesto_rival = puesto_rival
         self.cliente = jugador < puesto_rival
         self.config = configuracion_quic(self.cliente)
         self.bucle = asyncio.get_running_loop()
@@ -163,18 +172,57 @@ class RedSala(asyncio.DatagramProtocol):
     def crear_protocolo(self, quic, stream_handler=None):
         return QuicSala(quic, self, stream_handler)
 
-    def enviar(self, tipo, datos=b""):
+    def resumen_ruta(self):
+        medio = "Wi-Fi / LAN" if self.rutas and self.rival == self.rutas.local else "Internet"
+        return f"{self.puesto_rival}: {medio}"
+
+    def enviar(self, tipo, datos=b"", *, direccion=None):
         mensaje = self.cabecera + tipo + datos
-        self.red.sendto(hmac.digest(self.clave, mensaje, "sha256") + mensaje, self.rival)
+        self.red.sendto(hmac.digest(self.clave, mensaje, "sha256") + mensaje,
+                        self.rival if direccion is None else direccion)
+
+    def enviar_ruta(self, clase, direccion):
+        self.enviar(b"R", self.cabecera_rival[-1:] + clase, direccion=direccion)
+
+    def tramitar_ruta(self, clase, direccion):
+        if clase == b"P" and self.rival is None:
+            self.enviar_ruta(b"V", direccion)
+        elif clase == b"V" and self.cliente and self.elegida is None:
+            if direccion == self.rutas.local:
+                self.elegida = direccion
+            elif self.publica_confirmada is None:
+                self.publica_confirmada = self.bucle.time()
+        elif clase == b"S" and not self.cliente and self.rival in (None, direccion):
+            self.rival = direccion
+            self.enviar_ruta(b"A", direccion)
+        elif clase == b"A" and self.cliente and direccion == self.elegida:
+            self.rival = direccion
+
+    def sondear_rutas(self, ahora):
+        if (self.cliente and self.elegida is None and self.publica_confirmada is not None
+                and ahora - self.publica_confirmada >= ESPERA_RUTA_LOCAL):
+            self.elegida = self.rutas.publica
+        if self.elegida is not None:
+            self.enviar_ruta(b"S", self.elegida)
+        else:
+            self.enviar_ruta(b"P", self.rutas.local)
+            self.enviar_ruta(b"P", self.rutas.publica)
 
     def datagram_received(self, datos, direccion):
-        if direccion != self.rival:
+        origen_conocido = (direccion in (self.rutas.publica, self.rutas.local)
+                           if self.rutas else direccion == self.rival)
+        if not origen_conocido:
             return
         firma, mensaje = datos[:32], datos[32:]
         if (not mensaje.startswith(self.cabecera_rival)
                 or not hmac.compare_digest(firma, hmac.digest(self.clave, mensaje, "sha256"))):
             return
         carga = mensaje[len(self.cabecera_rival):]
+        if self.rutas and len(carga) == 3 and carga[:2] == b"R" + self.puesto:
+            self.tramitar_ruta(carga[2:], direccion)
+            return
+        if direccion != self.rival:
+            return
         if carga == b"H":
             self.ultimo = self.bucle.time()
             if not self.sonda.is_set():
@@ -256,7 +304,10 @@ class RedSala(asyncio.DatagramProtocol):
                 raise OSError("No se completó QUIC. Usen la misma versión de Descubrir.")
             if self.terminado.is_set():
                 raise OSError("Se cerró el enlace QUIC directo.")
-            self.enviar(b"H")
+            if self.rival is None:
+                self.sondear_rutas(ahora)
+            else:
+                self.enviar(b"H")
             if ahora >= proximo_estado and self.listo.is_set():
                 self.informar("detalle",
                               f"UDP juego → rival: {self.enviados} | rival → juego: {self.recibidos}"
@@ -272,7 +323,8 @@ class RedSala(asyncio.DatagramProtocol):
         for tarea in activos:
             tarea.cancel()
         await asyncio.gather(*activos, return_exceptions=True)
-        self.extremo.close()
+        if not self.cliente or self.sonda.is_set():
+            self.extremo.close()
 
 
 class TransporteQuic:
@@ -319,72 +371,117 @@ async def transportar(red, rival, local, escucha_tcp, puerto_juego, jugador, cod
 
 
 class RedCompartida(asyncio.DatagramProtocol):
-    def __init__(self, enlaces):
-        self.enlaces = {enlace.rival: enlace for enlace in enlaces}
-
-    def connection_made(self, transporte):
-        for enlace in self.enlaces.values():
-            enlace.connection_made(transporte)
+    def __init__(self, servidor, recibir):
+        self.servidor = servidor
+        self.recibir = recibir
+        self.enlaces = {}
 
     def datagram_received(self, datos, direccion):
-        enlace = self.enlaces.get(direccion)
-        if enlace is not None:
+        if direccion == self.servidor:
+            self.recibir(datos)
+            return
+        enlace = self.enlaces.get(datos[32:32 + len(PREFIJO) + 1])
+        if enlace:
             enlace.datagram_received(datos, direccion)
 
 
+class ProxyGrupo(asyncio.DatagramProtocol):
+    def __init__(self):
+        self.enlace = None
+
+    def datagram_received(self, datos, direccion):
+        if self.enlace:
+            self.enlace.udp_del_juego(datos, direccion)
+
+    def conexion(self, lector, escritor):
+        if self.enlace:
+            self.enlace.conexion_local(lector, escritor)
+        else:
+            escritor.close()
+
+
 async def transportar_grupo(red, rivales, proxies, puerto_juego, puesto, codigo, *,
-                            informar, cancelado):
+                            servidor, consulta, informar, cancelado):
     bucle = asyncio.get_running_loop()
     red.setblocking(False)
     juego = "127.0.0.1", puerto_juego
-    enlaces = {}
+    total = len(proxies) + 1
+    activos = {}
+    locales = {}
+
+    def recibir(datos):
+        nonlocal rivales
+        try:
+            miembros = leer_miembros(datos.decode("ascii"), codigo, total)
+        except (ValueError, UnicodeError):
+            return
+        if miembros and miembros[0] == puesto:
+            rivales = miembros[1]
 
     def detalle(tipo, texto):
         if tipo == "detalle":
             informar(tipo, texto)
 
+    async def quitar(p):
+        _, enlace, tarea = activos.pop(p)
+        locales[p][0].enlace = None
+        compartida.enlaces.pop(enlace.cabecera_rival)
+        tarea.cancel()
+        await asyncio.gather(tarea, return_exceptions=True)
+        await enlace.cerrar()
+
     async with AsyncExitStack() as recursos:
-        for rival, direccion in rivales.items():
-            enlace = RedSala(direccion, juego, puesto, codigo, detalle, puesto_rival=rival)
-            enlaces[rival] = enlace
-            udp, tcp = proxies[rival]
+        for p, (udp, tcp) in proxies.items():
             udp.setblocking(False)
             tcp.setblocking(False)
-            servidor = await asyncio.start_server(enlace.conexion_local, sock=tcp)
-            await recursos.enter_async_context(servidor)
-            enlace.udp_local, _ = await bucle.create_datagram_endpoint(
-                lambda sala=enlace: UDPJuego(sala), sock=udp)
-            recursos.callback(enlace.udp_local.close)
+            proxy = ProxyGrupo()
+            escucha = await asyncio.start_server(proxy.conexion, sock=tcp)
+            await recursos.enter_async_context(escucha)
+            canal, _ = await bucle.create_datagram_endpoint(lambda: proxy, sock=udp)
+            recursos.callback(canal.close)
+            locales[p] = proxy, canal
 
-        red_grupo = RedCompartida(enlaces.values())
-        transporte, _ = await bucle.create_datagram_endpoint(lambda: red_grupo, sock=red)
+        compartida = RedCompartida(servidor, recibir)
+        transporte, _ = await bucle.create_datagram_endpoint(lambda: compartida, sock=red)
         recursos.callback(transporte.close)
-        tareas = {asyncio.create_task(enlace.mantener(cancelado)): rival
-                  for rival, enlace in enlaces.items()}
+        siguiente = 0
+        anterior = None
+        ocupacion = None
         listo = False
         try:
-            while tareas and not cancelado():
-                terminadas, _ = await asyncio.wait(tareas, timeout=0.2,
-                                                  return_when=asyncio.FIRST_COMPLETED)
-                for tarea in terminadas:
-                    rival = tareas.pop(tarea)
-                    enlace = enlaces[rival]
-                    error = tarea.exception()
-                    red_grupo.enlaces.pop(enlace.rival, None)
-                    await enlace.cerrar()
-                    if error and not listo and not cancelado():
-                        raise OSError(f"No se pudo conectar con el jugador {rival}: {error}") from error
-                    if listo and not cancelado():
-                        informar("ocupacion", len(tareas) + 1)
-                        informar("detalle", f"El jugador {rival} salió de la sala.")
-                if not listo and tareas and all(enlace.listo.is_set() for enlace in enlaces.values()):
+            while not cancelado():
+                if bucle.time() >= siguiente:
+                    transporte.sendto(consulta, servidor)
+                    siguiente = bucle.time() + 1
+                for p, (direccion, enlace, tarea) in list(activos.items()):
+                    if tarea.done() or rivales.get(p) != direccion:
+                        if tarea.done() and not tarea.cancelled() and tarea.exception():
+                            detalle("detalle", f"Jugador {p}: {tarea.exception()}")
+                        await quitar(p)
+                for p, direccion in rivales.items():
+                    if p in activos:
+                        continue
+                    enlace = RedSala(direccion, juego, puesto, codigo, detalle, puesto_rival=p)
+                    proxy, enlace.udp_local = locales[p]
+                    proxy.enlace = enlace
+                    compartida.enlaces[enlace.cabecera_rival] = enlace
+                    enlace.connection_made(transporte)
+                    activos[p] = direccion, enlace, asyncio.create_task(enlace.mantener(cancelado))
+                cantidad = len(rivales) + 1
+                if cantidad != ocupacion:
+                    ocupacion = cantidad
+                    informar("ocupacion", cantidad)
+                    if cantidad == 1 and not listo:
+                        informar("esperando", f"Esperando al segundo jugador (1/{total})…")
+                rutas = tuple(e.resumen_ruta() for _, e, _ in activos.values() if e.listo.is_set())
+                if rutas and not listo and len(rutas) == len(rivales):
                     listo = True
                     informar("listo", "Enlaces directos listos. Abre SSSS.")
-            if listo and not cancelado():
-                raise OSError("Los demás jugadores salieron de la sala.")
+                if rutas != anterior:
+                    informar("rutas", " · ".join(rutas))
+                    anterior = rutas
+                await asyncio.sleep(0.15)
         finally:
-            for tarea in tareas:
-                tarea.cancel()
-            await asyncio.gather(*tareas, return_exceptions=True)
-            for rival in tareas.values():
-                await enlaces[rival].cerrar()
+            transporte.sendto(f"S {codigo} X {total}".encode(), servidor)
+            for p in list(activos):
+                await quitar(p)

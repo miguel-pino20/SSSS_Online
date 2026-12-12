@@ -7,7 +7,9 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import json
+from pathlib import Path
 import os
 import re
 import secrets
@@ -29,7 +31,7 @@ INICIO_DISCORD = "https://discord.com/oauth2/authorize"
 RETORNO = "/v1/discord/retorno"
 VIGENCIA = 300
 AGENTE_DISCORD = "SSSS Online (https://jellymangel.ddns.net/ssss, 1.0)"
-VIGENCIA_SESION = 8 * 60 * 60
+VIGENCIA_SESION = 30 * 24 * 60 * 60
 VIGENCIA_SALA = 22
 VIGENCIA_RESERVA = 25
 VIGENCIA_RESERVA_GRUPO = 100
@@ -99,6 +101,17 @@ class Perfiles:
             db.execute("""CREATE TABLE IF NOT EXISTS perfiles (
                        discord_id TEXT PRIMARY KEY, steam_id INTEGER NOT NULL UNIQUE)""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS sesiones (
+                       huella BLOB PRIMARY KEY, vence REAL NOT NULL, perfil TEXT NOT NULL)""")
+            instante = time.time()
+            db.execute("DELETE FROM sesiones WHERE vence <= ?", (instante,))
+            for huella, vence, perfil in db.execute("SELECT huella, vence, perfil FROM sesiones"):
+                self.sesiones[huella] = (time.monotonic() + (vence - instante),
+                                         PerfilDiscord(**json.loads(perfil)))
+
+    def sesion_guardada(self, token):
+        return self.sesiones.get(hashlib.sha256(token.encode()).digest(), (0, None))
+
     def steam_id(self, discord_id):
         with closing(sqlite3.connect(self.ruta)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -148,12 +161,18 @@ class Perfiles:
                 if len(self.sesiones) >= 512:
                     raise ErrorAPI(HTTPStatus.TOO_MANY_REQUESTS, "Hay demasiadas sesiones activas.")
                 sesion = secrets.token_urlsafe(32)
-                self.sesiones[sesion] = (ahora + VIGENCIA_SESION, solicitud.perfil)
+                huella = hashlib.sha256(sesion.encode()).digest()
+                with closing(sqlite3.connect(self.ruta)) as db, db:
+                    instante = time.time()
+                    db.execute("DELETE FROM sesiones WHERE vence <= ?", (instante,))
+                    db.execute("INSERT INTO sesiones VALUES (?, ?, ?)",
+                               (huella, instante + VIGENCIA_SESION, json.dumps(asdict(solicitud.perfil))))
+                self.sesiones[huella] = (ahora + VIGENCIA_SESION, solicitud.perfil)
                 return {"estado": "listo", "perfil": asdict(solicitud.perfil), "sesion": sesion}
             return {"estado": "pendiente"}
 
     def perfil_sesion(self, token, ahora):
-        sesion = self.sesiones.get(token)
+        sesion = self.sesion_guardada(token)
         if not sesion or sesion[0] <= ahora:
             raise ErrorAPI(HTTPStatus.UNAUTHORIZED, "Tu sesión expiró. Vuelve a vincular Discord.")
         return sesion[1]
@@ -194,8 +213,8 @@ class Perfiles:
                     self.salas[token] = sala
                 sala.capacidad = capacidad
                 sala.jugadores = 2 if capacidad == 2 and sala.invitado_hasta > ahora else jugadores
-                if capacidad > 2 and jugadores == capacidad:
-                    sala.cerrada = True
+                if capacidad > 2:
+                    sala.cerrada = jugadores >= capacidad
                 sala.expira = ahora + VIGENCIA_SALA
                 return {"id": sala.id}
             if accion == "cerrar":
@@ -239,7 +258,9 @@ class Perfiles:
             if token == dueno:
                 sala.expira = ahora + VIGENCIA_SALA
                 sala.jugadores = 1 + len(sala.activos_grupo)
+                sala.cerrada = sala.jugadores >= sala.capacidad
             elif token in sala.reservas_grupo or token in sala.activos_grupo:
+                sala.reservas_grupo.pop(token, None)
                 sala.activos_grupo[token] = ahora + VIGENCIA_INVITADO
             return {}
         if accion == "retirar":
@@ -250,7 +271,7 @@ class Perfiles:
                 sala.activos_grupo.pop(token, None)
             return {}
         if (token == dueno or sala.cerrada or sala.jugadores >= sala.capacidad or
-                (token not in sala.reservas_grupo and len(sala.reservas_grupo) >= sala.capacidad - 1)):
+                (token not in sala.reservas_grupo and len(sala.reservas_grupo.keys() | sala.activos_grupo.keys()) >= sala.capacidad - 1)):
             raise ErrorAPI(HTTPStatus.CONFLICT, "La sala no tiene un puesto disponible.")
         sala.reservas_grupo[token] = ahora + VIGENCIA_RESERVA_GRUPO
         return {"codigo": sala.codigo}
@@ -260,19 +281,19 @@ class Perfiles:
         if sala is not None and sala.capacidad > 2:
             candidatos = [token for token, expira in sala.activos_grupo.items()
                           if expira > ahora and token not in self.salas
-                          and self.sesiones.get(token, (0,))[0] > ahora]
+                          and self.sesion_guardada(token)[0] > ahora]
             if candidatos:
                 elegido = candidatos[0]
                 sala.activos_grupo.pop(elegido, None)
-                sala.anfitrion = self.sesiones[elegido][1].nombre
+                sala.anfitrion = self.sesion_guardada(elegido)[1].nombre
                 sala.jugadores = len(candidatos)
                 sala.expira = ahora + VIGENCIA_SALA
-                sala.cerrada = True
+                sala.cerrada = False
                 self.salas[elegido] = sala
             return
         if sala is None or sala.jugadores != 2 or sala.invitado_hasta <= ahora:
             return
-        sesion = self.sesiones.get(sala.invitado)
+        sesion = self.sesion_guardada(sala.invitado)
         if sesion and sesion[0] > ahora and sala.invitado not in self.salas:
             nuevo = sesion[1].nombre
             self.salas[sala.invitado] = SalaPublica(sala.id, "", ahora + VIGENCIA_TRASPASO,
@@ -386,6 +407,18 @@ class Peticion(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/v1/partida-base":
+            try:
+                datos = (Path(__file__).resolve().parent / "recursos" / "SSSS-SAVEDATA0").read_bytes()
+            except OSError:
+                self.responder(HTTPStatus.NOT_FOUND, "Partida base no disponible.", "text/plain")
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(datos)))
+            self.end_headers()
+            self.wfile.write(datos)
+            return
         if url.path == "/salud":
             self.responder(HTTPStatus.OK, {"estado": "ok",
                                           "discord_configurado": self.server.perfiles.discord_configurado})

@@ -23,7 +23,7 @@ habilita la clasificación compartida y prepara el guardado de la
 constelación. También activa la red y configura los puertos del juego
 para esa sesión. La constelación y el título se eligen en la tarjeta
 de jugador de SSSS.
-Una sala de grupo espera a que entren los jugadores indicados.
+Una sala de grupo empieza con dos. El número elegido es su capacidad máxima.
 Si el anfitrión muestra la sala en el listado,
 el invitado abre Unirse, selecciona la sala y pulsa Entrar a la sala, o hace doble
 clic. El GUI rellena el código e inicia la conexión. Para una sala
@@ -35,8 +35,11 @@ En una sala de dos, si el anfitrión sale y el invitado conectado
 entró desde el listado, Jellymangel le ofrece Reabrir sala.
 En una sala de grupo, si un jugador sale, los enlaces entre los
 demás se mantienen. El juego controla la continuidad de la partida.
-La sala de grupo queda cerrada a incorporaciones una vez reunidos
-los jugadores seleccionados.
+Mientras queden puestos, los invitados pueden unirse con SSSS Online y buscar
+la sala dentro del juego. SSSS gestiona la espera y los espectadores.
+En SSSS Online, las PCs que comparten IP pública intentan conectarse
+entre sí por Wi-Fi o Ethernet de la misma red. Cada enlace con otros
+jugadores sigue por Internet directo. La ventana indica la ruta usada.
 
 RED LOCAL
 

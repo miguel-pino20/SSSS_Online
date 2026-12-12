@@ -2,6 +2,8 @@
 """Comprueba UDP directo entre dos equipos. Solo requiere Python 3."""
 
 import argparse
+from dataclasses import dataclass
+from ipaddress import IPv4Address, IPv4Network
 import re
 import secrets
 import socket
@@ -13,26 +15,127 @@ PUERTO = 47601
 CODIGO = re.compile(r"[0-9a-f]{24}")
 CODIGO_SALA = re.compile(r"(?:[34]-)?[0-9a-f]{24}")
 PUESTOS = "ABCD"
+REDES_PRIVADAS = tuple(IPv4Network(red) for red in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
-def registrar_grupo(grupos, codigo, accion, capacidad, origen, ahora):
+@dataclass(frozen=True)
+class RutaRival:
+    publica: tuple
+    local: tuple
+
+
+def ip_privada(valor):
+    try:
+        ip = IPv4Address(valor)
+    except ValueError:
+        return None
+    return str(ip) if any(ip in red for red in REDES_PRIVADAS) else None
+
+
+def detectar_ip_local(servidor):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as consulta:
+            consulta.connect(servidor)
+            return ip_privada(consulta.getsockname()[0])
+    except OSError:
+        return None
+
+
+def leer_ruta_local(valor):
+    ip, separador, puerto = valor.partition(":")
+    ip = ip_privada(ip)
+    if not ip or not separador or not re.fullmatch(r"[0-9]{1,5}", puerto):
+        return None
+    numero = int(puerto)
+    return (ip, numero) if 0 < numero <= 65535 else None
+
+
+def ruta_local(destino, rival, locales):
+    if destino[0] != rival[0] or destino not in locales or rival not in locales:
+        return None
+    if locales[destino] == locales[rival]:
+        return None
+    return locales[rival]
+
+
+def registrar_grupo(grupos, codigo, accion, capacidad, origen, ahora, local=None):
     if not CODIGO.fullmatch(codigo) or accion not in ("H", "I") or capacidad not in (3, 4):
         return None
     if codigo not in grupos:
         if accion != "H" or len(grupos) >= 128:
             return f"W {codigo} 0 {capacidad}"
-        grupos[codigo] = ahora + 105, capacidad, [origen]
-    _, limite, jugadores = grupos[codigo]
+        grupos[codigo] = ahora + 105, capacidad, [origen], {}
+    _, limite, jugadores, locales = grupos[codigo]
     if limite != capacidad or (accion == "H" and jugadores[0] != origen):
         return None
     if origen not in jugadores:
         if len(jugadores) >= limite:
             return f"F {codigo}"
         jugadores.append(origen)
+    if local:
+        locales.setdefault(origen, local)
     if len(jugadores) < limite:
         return f"W {codigo} {len(jugadores)} {limite}"
-    puestos = " ".join(f"{ip}:{puerto}" for ip, puerto in jugadores)
+    destinos = []
+    for ip, puerto in jugadores:
+        direccion = f"{ip}:{puerto}"
+        alternativa = ruta_local(origen, (ip, puerto), locales)
+        if alternativa:
+            direccion += f",{alternativa[0]}:{alternativa[1]}"
+        destinos.append(direccion)
+    puestos = " ".join(destinos)
     return f"M {codigo} {jugadores.index(origen)} {puestos}"
+
+
+def actualizar_sala(salas, codigo, accion, total, origen, ahora, local):
+    if not CODIGO.fullmatch(codigo) or accion not in ("H", "I", "X"):
+        return
+    if codigo not in salas:
+        if accion != "H" or len(salas) >= 128:
+            return
+        salas[codigo] = total, {}
+    capacidad, miembros = salas[codigo]
+    if total != capacidad:
+        return
+    puesto = next((p for p, miembro in miembros.items() if miembro[0] == origen), None)
+    if accion == "X":
+        miembros.pop(puesto, None)
+        return
+    if puesto is None:
+        puesto = next((p for p in PUESTOS[:total] if p not in miembros), None)
+        if puesto is None:
+            return f"F {codigo}"
+    miembros[puesto] = origen, local, ahora
+    locales = {direccion: candidata for direccion, candidata, _ in miembros.values() if candidata}
+    destinos = []
+    for p in PUESTOS[:total]:
+        if p not in miembros:
+            destinos.append("-")
+            continue
+        direccion = miembros[p][0]
+        alternativa = ruta_local(origen, direccion, locales)
+        texto = f"{direccion[0]}:{direccion[1]}"
+        if alternativa:
+            texto += f",{alternativa[0]}:{alternativa[1]}"
+        destinos.append(texto)
+    return " ".join(["R", codigo, puesto, *destinos])
+
+
+def leer_miembros(datos, codigo, total):
+    partes = datos.split()
+    if len(partes) != total + 3 or partes[:2] != ["R", codigo] or partes[2] not in PUESTOS[:total]:
+        return
+    puesto = partes[2]
+    rivales = {}
+    for p, texto in zip(PUESTOS, partes[3:]):
+        if texto == "-" or p == puesto:
+            continue
+        publica, _, privada = texto.partition(",")
+        ip, puerto = publica.split(":")
+        direccion = str(IPv4Address(ip)), int(puerto)
+        local = leer_ruta_local(privada)
+        rivales[p] = RutaRival(direccion, local) if local else direccion
+    return puesto, rivales
 
 
 def leer(sock, espera):
@@ -46,6 +149,7 @@ def leer(sock, espera):
 
 def coordinar(sock):
     salas = {}
+    abiertas = {}
     grupos = {}
     print(f"Escuchando UDP en {sock.getsockname()}", flush=True)
     while True:
@@ -53,33 +157,54 @@ def coordinar(sock):
         ahora = time.monotonic()
         salas = {codigo: sala for codigo, sala in salas.items() if sala[0] > ahora}
         grupos = {codigo: sala for codigo, sala in grupos.items() if sala[0] > ahora}
-        if len(mensaje) == 4 and mensaje[0] == "G" and mensaje[3] in ("3", "4"):
-            respuesta = registrar_grupo(grupos, mensaje[1], mensaje[2], int(mensaje[3]),
-                                        origen, ahora)
+        for codigo, (_, miembros) in list(abiertas.items()):
+            for puesto, (_, _, visto) in list(miembros.items()):
+                if ahora - visto > 45:
+                    del miembros[puesto]
+            if not miembros:
+                del abiertas[codigo]
+        if len(mensaje) in (4, 5) and mensaje[0] == "S" and mensaje[3] in ("3", "4"):
+            local = leer_ruta_local(mensaje[4]) if len(mensaje) == 5 else None
+            respuesta = actualizar_sala(abiertas, mensaje[1], mensaje[2], int(mensaje[3]),
+                                        origen, ahora, local)
             if respuesta:
                 sock.sendto(respuesta.encode("ascii"), origen)
             continue
-        if len(mensaje) != 3 or mensaje[0] != "J" or mensaje[2] not in ("A", "B"):
+        if len(mensaje) in (4, 5) and mensaje[0] == "G" and mensaje[3] in ("3", "4"):
+            local = leer_ruta_local(mensaje[4]) if len(mensaje) == 5 else None
+            respuesta = registrar_grupo(grupos, mensaje[1], mensaje[2], int(mensaje[3]),
+                                        origen, ahora, local)
+            if respuesta:
+                sock.sendto(respuesta.encode("ascii"), origen)
             continue
-        _, codigo, jugador = mensaje
+        if len(mensaje) not in (3, 4) or mensaje[0] != "J" or mensaje[2] not in ("A", "B"):
+            continue
+        _, codigo, jugador = mensaje[:3]
         if not CODIGO.fullmatch(codigo) or (codigo not in salas and len(salas) >= 128):
             continue
-        _, jugadores = salas.setdefault(codigo, (ahora + 105, {}))
+        _, jugadores, locales = salas.setdefault(codigo, (ahora + 105, {}, {}))
         jugadores.setdefault(jugador, origen)
         if jugadores[jugador] != origen:
             continue
+        local = leer_ruta_local(mensaje[3]) if len(mensaje) == 4 else None
+        if local:
+            locales.setdefault(origen, local)
         contrario = "B" if jugador == "A" else "A"
         if contrario in jugadores:
             # Solo se intercambian direcciones. El coordinador no reenvía las sondas.
             for destino, rival in ((jugador, contrario), (contrario, jugador)):
                 ip, puerto = jugadores[rival]
-                sock.sendto(f"M {codigo} {ip} {puerto}".encode(), jugadores[destino])
+                alternativa = ruta_local(jugadores[destino], jugadores[rival], locales)
+                sufijo = f" {alternativa[0]}:{alternativa[1]}" if alternativa else ""
+                sock.sendto(f"M {codigo} {ip} {puerto}{sufijo}".encode(), jugadores[destino])
         else:
             sock.sendto(f"W {codigo}".encode(), origen)
 
 
-def encontrar_rival(sock, servidor, codigo, jugador, *, cancelado=None, al_contactar=None):
-    consulta = f"J {codigo} {jugador}".encode()
+def encontrar_rival(sock, servidor, codigo, jugador, *, cancelado=None, al_contactar=None,
+                    ip_local=None):
+    sufijo = f" {ip_local}:{sock.getsockname()[1]}" if ip_local else ""
+    consulta = f"J {codigo} {jugador}{sufijo}".encode()
     limite = time.monotonic() + 90
     confirmado = False
     while time.monotonic() < limite:
@@ -96,45 +221,33 @@ def encontrar_rival(sock, servidor, codigo, jugador, *, cancelado=None, al_conta
             else:
                 al_contactar(mensaje_estado)
             confirmado = True
-        if len(mensaje) == 4 and mensaje[0] == "M":
-            return mensaje[2], int(mensaje[3])
+        if len(mensaje) in (4, 5) and mensaje[0] == "M":
+            publica = mensaje[2], int(mensaje[3])
+            local = leer_ruta_local(mensaje[4]) if ip_local and len(mensaje) == 5 else None
+            return RutaRival(publica, local) if local else publica
     if confirmado:
         raise OSError("El coordinador respondió, pero el otro jugador no entró en la sala.")
     raise OSError("El coordinador UDP no respondió. La conexión directa aún no se probó.")
 
 
-def encontrar_grupo(sock, servidor, codigo, anfitrion, cancelar, informar):
+def encontrar_grupo(sock, servidor, codigo, anfitrion, cancelar, informar, ip_local=None):
     capacidad, identificador = codigo.split("-", 1)
     total = int(capacidad)
-    consulta = f"G {identificador} {'H' if anfitrion else 'I'} {capacidad}".encode()
+    sufijo = f" {ip_local}:{sock.getsockname()[1]}" if ip_local else ""
+    consulta = f"S {identificador} {'H' if anfitrion else 'I'} {capacidad}{sufijo}".encode()
     limite = time.monotonic() + 90
-    ultimo = None
     while not cancelar() and time.monotonic() < limite:
         sock.sendto(consulta, servidor)
         respuesta, origen = leer(sock, 0.7)
-        if origen != servidor or respuesta[1:2] != [identificador]:
+        if origen != servidor:
             continue
-        if respuesta[0] == "F":
+        if respuesta == ["F", identificador]:
             raise OSError("La sala ya está llena.")
-        if respuesta[0] == "W" and len(respuesta) == 4 and respuesta[2] != ultimo:
-            ultimo = respuesta[2]
-            informar("ocupacion", int(ultimo))
-            informar("esperando", f"Esperando jugadores ({ultimo}/{total})…")
-        if respuesta[0] == "M" and len(respuesta) == total + 3:
-            indice = int(respuesta[2])
-            if not 0 <= indice < total:
-                continue
-            rivales = {}
-            for i, direccion in enumerate(respuesta[3:]):
-                ip, puerto = direccion.split(":")
-                socket.inet_aton(ip)
-                if i != indice:
-                    rivales[PUESTOS[i]] = (ip, int(puerto))
-            informar("ocupacion", total)
-            informar("conectando", f"{total} jugadores en la sala. Abriendo enlaces directos…")
-            return PUESTOS[indice], rivales
+        miembros = leer_miembros(" ".join(respuesta), identificador, total)
+        if miembros:
+            return miembros[0], miembros[1], consulta
     if not cancelar():
-        raise OSError(f"No se reunieron los {total} jugadores antes de que cerrara la sala.")
+        raise OSError("El coordinador no confirmó tu entrada en la sala.")
 
 
 def probar(sock, rival, codigo):
