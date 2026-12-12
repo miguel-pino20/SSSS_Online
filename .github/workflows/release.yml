@@ -1,0 +1,77 @@
+name: Publicar SSSS Online
+
+on:
+  push:
+    tags:
+      - 'V*'
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-descubrir.txt pyinstaller==6.17.0 pillow
+      - name: Validar versión
+        run: python -c 'import os, actualizador; assert actualizador.VERSION == os.environ["GITHUB_REF_NAME"]'
+      - name: Empaquetar EXE
+        if: runner.os == 'Windows'
+        run: python -m PyInstaller --noconfirm --onefile --windowed --name SSSS-Online-Windows-x86_64 --icon recursos/ssss-online.png --add-data recursos:recursos --add-data jellymangel-api.txt:. actualizador.py
+      - name: Empaquetar AppImage
+        if: runner.os == 'Linux'
+        run: |
+          python -m PyInstaller --noconfirm --onedir --name ssss-online --add-data recursos:recursos --add-data jellymangel-api.txt:. actualizador.py
+          mkdir -p AppDir/usr/bin
+          mv dist/ssss-online AppDir/usr/bin/
+          cp recursos/ssss-online.png AppDir/ssss-online.png
+          cat > AppDir/AppRun <<'EOF'
+          #!/bin/sh
+          exec "$APPDIR/usr/bin/ssss-online/ssss-online" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          cat > AppDir/ssss-online.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=SSSS Online
+          Exec=ssss-online
+          Icon=ssss-online
+          Categories=Game;
+          Terminal=false
+          EOF
+          curl -fsSL --retry 3 -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir dist/SSSS-Online-Linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssss-${{ runner.os }}
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+          if-no-files-found: error
+
+  publicar:
+    needs: compilar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: binarios
+          merge-multiple: true
+      - name: Publicar como Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "SSSS Online $GITHUB_REF_NAME" \
+            --notes "Primera versión alfa para Windows y Linux x86-64. Abre SSSS Online con el juego cerrado. Los binarios buscan actualizaciones al iniciar." \
+            binarios/SSSS-Online-Windows-x86_64.exe binarios/SSSS-Online-Linux-x86_64.AppImage

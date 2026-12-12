@@ -10,6 +10,7 @@ import selectors
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -19,6 +20,10 @@ from prueba_udp_directa import CODIGO, PUERTO, SERVIDOR, encontrar_rival
 
 CARPETA_AUXILIAR = Path(__file__).resolve().parent
 RUTA_GUARDADA = CARPETA_AUXILIAR / "ruta-del-juego.txt"
+if getattr(sys, "frozen", False):
+    from discord_cliente import archivo_sesion
+
+    RUTA_GUARDADA = archivo_sesion().with_name(RUTA_GUARDADA.name)
 INSTALACION_LINUX = (Path.home() / "Games/saint-seiya-soldiers-soul/drive_c/Games"
                      / "Saint Seiya Soldiers Soul")
 IP_RIVAL = {"A": "10.203.75.2", "B": "10.203.75.1"}
@@ -41,6 +46,7 @@ def localizar_juego(ruta, *, requiere_settings=True):
         raise ValueError(f"No encontré SSSS.exe en {carpeta}. Usa Examinar para seleccionar la carpeta del juego.")
     if requiere_settings and not (carpeta / "steam_settings").is_dir():
         raise ValueError("Falta steam_settings. Selecciona la carpeta del juego en SSSS Online para prepararla.")
+    RUTA_GUARDADA.parent.mkdir(parents=True, exist_ok=True)
     RUTA_GUARDADA.write_text(str(carpeta) + "\n", encoding="utf-8")
     return carpeta
 
