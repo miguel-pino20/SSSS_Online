@@ -422,6 +422,10 @@ async def transportar_grupo(red, rivales, proxies, puerto_juego, puesto, codigo,
         if tipo == "detalle":
             informar(tipo, texto)
 
+    def filtrar_evento(tipo, texto):
+        if tipo == "detalle" and not texto.startswith("UDP juego"):
+            detalle(tipo, texto)
+
     async def quitar(p):
         _, enlace, tarea = activos.pop(p)
         locales[p][0].enlace = None
@@ -446,6 +450,7 @@ async def transportar_grupo(red, rivales, proxies, puerto_juego, puesto, codigo,
         recursos.callback(transporte.close)
         siguiente = 0
         anterior = None
+        siguiente_estado = 0
         ocupacion = None
         listo = False
         try:
@@ -461,7 +466,7 @@ async def transportar_grupo(red, rivales, proxies, puerto_juego, puesto, codigo,
                 for p, direccion in rivales.items():
                     if p in activos:
                         continue
-                    enlace = RedSala(direccion, juego, puesto, codigo, detalle, puesto_rival=p)
+                    enlace = RedSala(direccion, juego, puesto, codigo, filtrar_evento, puesto_rival=p)
                     proxy, enlace.udp_local = locales[p]
                     proxy.enlace = enlace
                     compartida.enlaces[enlace.cabecera_rival] = enlace
@@ -480,6 +485,13 @@ async def transportar_grupo(red, rivales, proxies, puerto_juego, puesto, codigo,
                 if rutas != anterior:
                     informar("rutas", " · ".join(rutas))
                     anterior = rutas
+                if rutas and bucle.time() >= siguiente_estado:
+                    contadores = [
+                        f"{p}: enviados {e.enviados}, recibidos {e.recibidos}, descartados {e.descartados}"
+                        for p, (_, e, _) in sorted(activos.items()) if e.listo.is_set()
+                    ]
+                    informar("detalle", "UDP por jugador · " + " | ".join(contadores))
+                    siguiente_estado = bucle.time() + 3
                 await asyncio.sleep(0.15)
         finally:
             transporte.sendto(f"S {codigo} X {total}".encode(), servidor)
