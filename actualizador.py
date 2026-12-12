@@ -13,7 +13,7 @@ import tempfile
 import time
 from urllib.request import Request, urlopen
 
-VERSION = "V0.0.1C"
+VERSION = "V0.0.2B"
 REPO = "miguel-pino20/SSSS_Online"
 RELEASES = f"https://api.github.com/repos/{REPO}/releases/latest"
 VERSION_VALIDA = re.compile(r"V(\d+)\.(\d+)\.(\d+)([A-Z]?)")
