@@ -84,6 +84,7 @@ class Ventana:
                                  if es_lan else mensaje_api or "Vincula Discord para usar tu perfil de SSSS.")
         self.identidad = tk.StringVar(value="Discord sin vincular")
         self.detalle = tk.StringVar()
+        self.ping_jugadores = tk.StringVar()
         self.rutas_conexion = tk.StringVar()
         self.publicar_sala = tk.BooleanVar(value=True)
         self.capacidad = tk.StringVar(value="4")
@@ -155,6 +156,8 @@ class Ventana:
         self.detener.pack(side="right")
         ttk.Label(estado, textvariable=self.aviso, wraplength=505).pack(anchor="w", pady=(4, 0))
         ttk.Label(estado, textvariable=self.rutas_conexion, style="Detalle.TLabel",
+                  wraplength=505).pack(anchor="w", pady=(5, 0))
+        ttk.Label(estado, textvariable=self.ping_jugadores, style="Detalle.TLabel",
                   wraplength=505).pack(anchor="w", pady=(5, 0))
         ttk.Label(estado, textvariable=self.detalle, style="Detalle.TLabel",
                   wraplength=505).pack(anchor="w", pady=(5, 0))
@@ -731,6 +734,7 @@ class Ventana:
                 self.codigo_activo = ""
                 self.detalle.set("")
                 self.rutas_conexion.set("")
+                self.ping_jugadores.set("")
                 if self.cerrando:
                     if texto:
                         messagebox.showerror("No se pudo finalizar la sesión", texto, parent=self.raiz)
@@ -744,6 +748,8 @@ class Ventana:
             elif not self.cancelacion.is_set():
                 if evento == "detalle":
                     self.detalle.set(texto)
+                elif evento == "ping":
+                    self.ping_jugadores.set(texto)
                 elif evento == "rutas":
                     self.rutas_conexion.set(texto)
                 elif evento == "ocupacion":

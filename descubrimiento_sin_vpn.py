@@ -92,6 +92,7 @@ def ejecutar_sala(ruta_juego, jugador, codigo, host=SERVIDOR, puerto=PUERTO, *,
 
     carpeta = localizar_juego(ruta_juego) / "steam_settings"
     servidor = socket.gethostbyname(host), puerto
+    nombre = perfil.nombre if perfil is not None else ""
 
     with ExitStack() as stack:
         red = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
@@ -117,7 +118,7 @@ def ejecutar_sala(ruta_juego, jugador, codigo, host=SERVIDOR, puerto=PUERTO, *,
             preparar_config(stack, carpeta, puesto, puestos)
             asyncio.run(transportar_grupo(red, rivales, proxies, PUERTOS_JUEGO[puesto], puesto,
                                          codigo.split("-", 1)[1], servidor=servidor, consulta=consulta, informar=informar,
-                                         cancelado=cancelado))
+                                         cancelado=cancelado, nombre=nombre))
             return
         puesto_rival = "B" if jugador == "A" else "A"
         local, escucha_tcp = abrir_proxy(stack, PUERTOS_JUEGO[puesto_rival])
@@ -129,7 +130,7 @@ def ejecutar_sala(ruta_juego, jugador, codigo, host=SERVIDOR, puerto=PUERTO, *,
             return
         informar("conectando", "Rival localizado. Abriendo el enlace directo…")
         asyncio.run(transportar(red, rival, local, escucha_tcp, PUERTOS_JUEGO[jugador],
-                               jugador, codigo, informar=informar, cancelado=cancelado))
+                               jugador, codigo, informar=informar, cancelado=cancelado, nombre=nombre))
 
 
 def main():

@@ -115,6 +115,9 @@ class QuicSala(QuicConnectionProtocol):
             self.sala.listo.set()
             self.sala.informar("listo", "Enlace directo listo. Abre SSSS para probar UDP y TCP.")
             self.sala.informar("rutas", self.sala.resumen_ruta())
+        elif isinstance(evento, events.PingAcknowledged) and evento.uid == self.sala.sonda_ping:
+            self.sala.ping_ms = (self.sala.bucle.time() - self.sala.envio_ping) * 1000
+            self.sala.medicion_ping = self.sala.bucle.time()
         elif isinstance(evento, events.ConnectionTerminated) and self.sala.quic is self:
             self.sala.terminado.set()
         elif isinstance(evento, events.StreamReset):
@@ -132,7 +135,7 @@ class QuicSala(QuicConnectionProtocol):
 
 
 class RedSala(asyncio.DatagramProtocol):
-    def __init__(self, rival, juego, jugador, codigo, informar, puesto_rival=None):
+    def __init__(self, rival, juego, jugador, codigo, informar, puesto_rival=None, nombre=""):
         self.rutas = rival if isinstance(rival, RutaRival) else None
         self.rival = None if self.rutas else rival
         self.elegida = None
@@ -145,6 +148,8 @@ class RedSala(asyncio.DatagramProtocol):
         self.cabecera_rival = PREFIJO + puesto_rival.encode("ascii")
         self.puesto = jugador.encode("ascii")
         self.puesto_rival = puesto_rival
+        self.nombre = nombre[:40]
+        self.nombre_rival = ""
         self.cliente = jugador < puesto_rival
         self.config = configuracion_quic(self.cliente)
         self.bucle = asyncio.get_running_loop()
@@ -155,6 +160,9 @@ class RedSala(asyncio.DatagramProtocol):
         self.quic = None
         self.red = None
         self.udp_local = None
+        self.sonda_ping = 0
+        self.envio_ping = self.medicion_ping = 0
+        self.ping_ms = None
         self.enviados = self.recibidos = self.descartados = self.tcp = 0
         self.flujos = set()
 
@@ -175,6 +183,12 @@ class RedSala(asyncio.DatagramProtocol):
     def resumen_ruta(self):
         medio = "Wi-Fi / LAN" if self.rutas and self.rival == self.rutas.local else "Internet"
         return f"{self.puesto_rival}: {medio}"
+
+    def resumen_ping(self):
+        nombre = self.nombre_rival or f"Jugador {self.puesto_rival}"
+        if self.ping_ms is None or self.bucle.time() - self.medicion_ping >= 10:
+            return f"{nombre}: midiendo"
+        return f"{nombre}: {self.ping_ms:.0f} ms"
 
     def enviar(self, tipo, datos=b"", *, direccion=None):
         mensaje = self.cabecera + tipo + datos
@@ -223,7 +237,11 @@ class RedSala(asyncio.DatagramProtocol):
             return
         if direccion != self.rival:
             return
-        if carga == b"H":
+        if carga.startswith(b"N") and len(carga) <= 161 and self.listo.is_set():
+            nombre = carga[1:].decode("utf-8", errors="replace").strip()
+            if nombre.isprintable() and len(nombre) <= 40:
+                self.nombre_rival = nombre
+        elif carga == b"H":
             self.ultimo = self.bucle.time()
             if not self.sonda.is_set():
                 self.sonda.set()
@@ -296,6 +314,7 @@ class RedSala(asyncio.DatagramProtocol):
     async def mantener(self, cancelado):
         inicio = self.bucle.time()
         proximo_estado = inicio + 10
+        proximo_ping = inicio
         while not cancelado():
             ahora = self.bucle.time()
             if ahora - self.ultimo >= SILENCIO_MAXIMO:
@@ -308,12 +327,19 @@ class RedSala(asyncio.DatagramProtocol):
                 self.sondear_rutas(ahora)
             else:
                 self.enviar(b"H")
+            if ahora >= proximo_ping and self.listo.is_set():
+                self.sonda_ping += 1
+                self.envio_ping = ahora
+                self.quic._quic.send_ping(self.sonda_ping)
+                self.quic.transmit()
+                if self.nombre:
+                    self.enviar(b"N", self.nombre.encode("utf-8"))
+                self.informar("ping", "Ping · " + self.resumen_ping())
+                proximo_ping = ahora + 3
             if ahora >= proximo_estado and self.listo.is_set():
                 self.informar("detalle",
                               f"UDP juego → rival: {self.enviados} | rival → juego: {self.recibidos}"
                               f" | descartados: {self.descartados} | conexiones TCP: {self.tcp}")
-                self.quic._quic.send_ping(0)
-                self.quic.transmit()
                 proximo_estado = ahora + 10
             await asyncio.sleep(1 if self.listo.is_set() else 0.25)
 
@@ -347,9 +373,9 @@ class UDPJuego(asyncio.DatagramProtocol):
 
 
 async def transportar(red, rival, local, escucha_tcp, puerto_juego, jugador, codigo, *,
-                      informar, cancelado):
+                      informar, cancelado, nombre=""):
     bucle = asyncio.get_running_loop()
-    sala = RedSala(rival, ("127.0.0.1", puerto_juego), jugador, codigo, informar)
+    sala = RedSala(rival, ("127.0.0.1", puerto_juego), jugador, codigo, informar, nombre=nombre)
     red.setblocking(False)
     local.setblocking(False)
     escucha_tcp.setblocking(False)
@@ -401,7 +427,7 @@ class ProxyGrupo(asyncio.DatagramProtocol):
 
 
 async def transportar_grupo(red, rivales, proxies, puerto_juego, puesto, codigo, *,
-                            servidor, consulta, informar, cancelado):
+                            servidor, consulta, informar, cancelado, nombre=""):
     bucle = asyncio.get_running_loop()
     red.setblocking(False)
     juego = "127.0.0.1", puerto_juego
@@ -466,7 +492,7 @@ async def transportar_grupo(red, rivales, proxies, puerto_juego, puesto, codigo,
                 for p, direccion in rivales.items():
                     if p in activos:
                         continue
-                    enlace = RedSala(direccion, juego, puesto, codigo, filtrar_evento, puesto_rival=p)
+                    enlace = RedSala(direccion, juego, puesto, codigo, filtrar_evento, puesto_rival=p, nombre=nombre)
                     proxy, enlace.udp_local = locales[p]
                     proxy.enlace = enlace
                     compartida.enlaces[enlace.cabecera_rival] = enlace
@@ -485,7 +511,10 @@ async def transportar_grupo(red, rivales, proxies, puerto_juego, puesto, codigo,
                 if rutas != anterior:
                     informar("rutas", " · ".join(rutas))
                     anterior = rutas
-                if rutas and bucle.time() >= siguiente_estado:
+                if bucle.time() >= siguiente_estado:
+                    pings = [e.resumen_ping() for _, (_, e, _) in sorted(activos.items())
+                             if e.listo.is_set()]
+                    informar("ping", "Ping · " + " | ".join(pings))
                     contadores = [
                         f"{p}: enviados {e.enviados}, recibidos {e.recibidos}, descartados {e.descartados}"
                         for p, (_, e, _) in sorted(activos.items()) if e.listo.is_set()
