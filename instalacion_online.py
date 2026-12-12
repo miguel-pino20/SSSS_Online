@@ -1,5 +1,7 @@
 """Prepara una instalación de SSSS a partir de los archivos del paquete online."""
 import os
+import csv
+import subprocess
 from pathlib import Path, PureWindowsPath
 
 from configuracion_juego import ajustar_opcion, configurar_online, guardar_ajuste
@@ -27,11 +29,42 @@ def ruta_anterior(carpeta):
     return str(PureWindowsPath("C:/", *base.relative_to(unidad).parts))
 
 
+def respaldos_sala(juego):
+    carpeta = juego / "steam_settings"
+    return [(archivo, archivo.with_name(archivo.name + ".antes-proxy"))
+            for archivo in (carpeta / "configs.main.ini", carpeta / "custom_broadcasts.txt")
+            if archivo.with_name(archivo.name + ".antes-proxy").is_file()]
+
+
+def restaurar_sala_al_abrir(juego):
+    pendientes = respaldos_sala(juego)
+    if not pendientes or os.name != "nt":
+        return
+    procesos = subprocess.check_output(
+        ["tasklist", "/FO", "CSV", "/NH"], text=True, errors="replace",
+        creationflags=subprocess.CREATE_NO_WINDOW, timeout=5,
+    )
+    auxiliares = 0
+    for fila in csv.reader(procesos.splitlines()):
+        if not fila:
+            continue
+        nombre = fila[0].casefold()
+        if nombre == "ssss.exe":
+            return
+        if nombre in {"python.exe", "pythonw.exe", "python3.exe"}:
+            auxiliares += 1
+    # El auxiliar actual es un proceso Python. Si hay otros, deja la
+    # restauración manual disponible para evitar tocar una sala activa.
+    if auxiliares != 1:
+        return
+    for archivo, respaldo in pendientes:
+        respaldo.replace(archivo)
+
+
 def preparar_instalacion(juego, perfil):
     carpeta = juego / "steam_settings"
-    for nombre in ("configs.main.ini", "custom_broadcasts.txt"):
-        if (carpeta / (nombre + ".antes-proxy")).exists():
-            raise ValueError("Hay una configuración de sala pendiente de restaurar. Finaliza la sesión primero.")
+    if respaldos_sala(juego):
+        raise ValueError("Configuración de sala pendiente. Ve a Configuración → Restaurar configuración de sala.")
     archivos = ("steam_api_real.dll", "steam_api.dll", "sssspatcher.ini",
                 "steam_settings/steam_appid.txt", "steam_settings/steam_interfaces.txt",
                 "steam_settings/configs.main.ini", "steam_settings/configs.app.ini")

@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from auxiliar_ssss import INSTALACION_LINUX, RUTA_GUARDADA, localizar_juego
-from instalacion_online import preparar_instalacion
+from instalacion_online import preparar_instalacion, respaldos_sala, restaurar_sala_al_abrir
 from partida_base import destino_partida, instalar_partida
 from descubrimiento_sin_vpn import ejecutar_lan, ejecutar_sala
 from discord_cliente import (
@@ -256,8 +256,33 @@ class Ventana:
         self.boton_partida = ttk.Button(vista, text="Descargar e instalar partida base",
                                         command=self.instalar_guardado)
         self.boton_partida.grid(row=3, column=0, sticky="w", pady=(14, 0))
+        self.boton_restaurar = ttk.Button(vista, text="Restaurar configuración de sala",
+                                         command=self.restaurar_sala)
+        self.boton_restaurar.grid(row=4, column=0, sticky="w", pady=(8, 0))
         self.mostrar_modo()
         return vista
+
+    def restaurar_sala(self):
+        try:
+            ruta = self.ruta.get().strip()
+            if not ruta:
+                raise ValueError("Selecciona primero la carpeta del juego.")
+            juego = localizar_juego(ruta, requiere_settings=False)
+            if not respaldos_sala(juego):
+                self.configurar_carpeta()
+                return
+            if not messagebox.askyesno(
+                "Restaurar configuración de sala",
+                "Confirma que cerraste SSSS y cualquier otra ventana de SSSS Online. "
+                "¿Restaurar los archivos anteriores a la sala?",
+                default=messagebox.NO, parent=self.raiz,
+            ):
+                return
+            for archivo, respaldo in respaldos_sala(juego):
+                respaldo.replace(archivo)
+            self.configurar_carpeta()
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Restaurar configuración de sala", str(error), parent=self.raiz)
 
     def programar_configuracion(self, *_):
         if self.revision_ruta is not None:
@@ -273,6 +298,7 @@ class Ventana:
             return
         try:
             juego = localizar_juego(ruta, requiere_settings=False)
+            restaurar_sala_al_abrir(juego)
             preparar_instalacion(juego, self.perfil)
         except Exception as error:
             self.detalle.set(str(error))
@@ -578,6 +604,7 @@ class Ventana:
 
     def controles(self):
         ocupada = self.activa or self.vinculando or self.entrando or self.cerrando or self.instalando_partida
+        self.boton_restaurar.state(["disabled" if ocupada else "!disabled"])
         lista = self.ruta_preparada is not None and not ocupada
         self.boton_partida.state(["!disabled" if lista else "disabled"])
         online = self.modo.get() == "online"
