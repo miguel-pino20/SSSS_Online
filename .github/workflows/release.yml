@@ -23,18 +23,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements-descubrir.txt pyinstaller==6.17.0 pillow
+      - run: python -m pip install -r requirements-descubrir.txt pyinstaller==6.17.0 pillow certifi
       - name: Validar versión
         env:
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'V0.0.1A' }}
         run: python -c 'import os, actualizador; assert actualizador.VERSION == os.environ["RELEASE_TAG"]'
       - name: Empaquetar EXE
         if: runner.os == 'Windows'
-        run: python -m PyInstaller --noconfirm --onefile --windowed --name SSSS-Online-Windows-x86_64 --icon recursos/ssss-online.png --add-data recursos:recursos --add-data jellymangel-api.txt:. actualizador.py
+        run: python -m PyInstaller --noconfirm --onefile --windowed --name SSSS-Online-Windows-x86_64 --icon recursos/ssss-online.png --collect-data certifi --add-data recursos:recursos --add-data jellymangel-api.txt:. actualizador.py
       - name: Empaquetar AppImage
         if: runner.os == 'Linux'
         run: |
-          python -m PyInstaller --noconfirm --onedir --name ssss-online --add-data recursos:recursos --add-data jellymangel-api.txt:. actualizador.py
+          python -m PyInstaller --noconfirm --onedir --name ssss-online --collect-data certifi --add-data recursos:recursos --add-data jellymangel-api.txt:. actualizador.py
           mkdir -p AppDir/usr/bin
           mv dist/ssss-online AppDir/usr/bin/
           cp recursos/ssss-online.png AppDir/ssss-online.png

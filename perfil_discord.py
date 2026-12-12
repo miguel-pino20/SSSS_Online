@@ -6,7 +6,9 @@ from pathlib import Path
 import re
 import unicodedata
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, build_opener
+
+from actualizador import contexto_https
 
 from configuracion_juego import guardar_ajuste
 
@@ -21,7 +23,7 @@ class SinRedirecciones(HTTPRedirectHandler):
         return None
 
 
-abrir_https = build_opener(SinRedirecciones()).open
+abrir_https = build_opener(SinRedirecciones(), HTTPSHandler(context=contexto_https())).open
 
 
 def validar_url_api(valor):

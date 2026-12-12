@@ -7,12 +7,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import ssl
 import sys
 import tempfile
 import time
 from urllib.request import Request, urlopen
 
-VERSION = "V0.0.1A"
+VERSION = "V0.0.1B"
 REPO = "miguel-pino20/SSSS_Online"
 RELEASES = f"https://api.github.com/repos/{REPO}/releases/latest"
 VERSION_VALIDA = re.compile(r"V(\d+)\.(\d+)\.(\d+)([A-Z]?)")
@@ -26,8 +27,17 @@ def version(tag):
     return int(mayor), int(menor), int(parche), sufijo or "["
 
 
+def contexto_https():
+    if getattr(sys, "frozen", False):
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    return ssl.create_default_context()
+
+
 def abrir(url):
-    return urlopen(Request(url, headers={"User-Agent": "SSSS-Online"}), timeout=7)
+    return urlopen(Request(url, headers={"User-Agent": "SSSS-Online"}), timeout=7,
+                   context=contexto_https())
 
 
 def lanzar(programa, *args):
