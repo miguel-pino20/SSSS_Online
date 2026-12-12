@@ -82,5 +82,5 @@ jobs:
         run: |
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "SSSS Online $RELEASE_TAG" \
-            --notes "Primera versión alfa para Windows y Linux x86-64. Abre SSSS Online con el juego cerrado. Los binarios buscan actualizaciones al iniciar." \
+            --notes "SSSS Online para Windows y Linux x86-64. Abre SSSS Online con el juego cerrado. Los binarios buscan actualizaciones al iniciar." \
             binarios/SSSS-Online-Windows-x86_64.exe binarios/SSSS-Online-Linux-x86_64.AppImage
