@@ -37,7 +37,9 @@ jobs:
           python -m PyInstaller --noconfirm --onedir --name ssss-online --collect-data certifi --add-data recursos:recursos --add-data jellymangel-api.txt:. actualizador.py
           mkdir -p AppDir/usr/bin
           mv dist/ssss-online AppDir/usr/bin/
-          cp recursos/ssss-online.png AppDir/ssss-online.png
+          install -Dm644 recursos/ssss-online.png AppDir/usr/share/icons/hicolor/256x256/apps/ssss-online.png
+          ln -s usr/share/icons/hicolor/256x256/apps/ssss-online.png AppDir/ssss-online.png
+          ln -s ssss-online.png AppDir/.DirIcon
           cat > AppDir/AppRun <<'EOF'
           #!/bin/sh
           exec "$APPDIR/usr/bin/ssss-online/ssss-online" "$@"
