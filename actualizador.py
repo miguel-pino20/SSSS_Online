@@ -13,7 +13,7 @@ import tempfile
 import time
 from urllib.request import Request, urlopen
 
-VERSION = "V0.0.2B"
+VERSION = "V0.0.3B"
 REPO = "miguel-pino20/SSSS_Online"
 RELEASES = f"https://api.github.com/repos/{REPO}/releases/latest"
 VERSION_VALIDA = re.compile(r"V(\d+)\.(\d+)\.(\d+)([A-Z]?)")
@@ -45,7 +45,7 @@ def lanzar(programa, *args):
     subprocess.Popen([str(programa), *map(str, args)], env=entorno)
 
 
-def actualizar():
+def actualizar(informar=lambda _: None):
     if os.name == "nt" and getattr(sys, "frozen", False):
         destino = Path(sys.executable)
         nombre = "SSSS-Online-Windows-x86_64.exe"
@@ -61,11 +61,13 @@ def actualizar():
             release = json.load(respuesta)
         tag = release["tag_name"]
         if version(tag) <= version(VERSION):
+            informar("Versión al día")
             return False
         activo = next(a for a in release["assets"] if a["name"] == nombre)
         url = f"https://github.com/{REPO}/releases/download/{tag}/{nombre}"
         huella = activo["digest"]
         if activo["browser_download_url"] != url or not re.fullmatch(r"sha256:[0-9a-f]{64}", huella):
+            informar("La actualización no se pudo verificar")
             return False
         suma = hashlib.sha256()
         with tempfile.NamedTemporaryFile(dir=destino.parent, suffix=destino.suffix,
@@ -76,6 +78,7 @@ def actualizar():
                     suma.update(bloque)
                     archivo.write(bloque)
         if "sha256:" + suma.hexdigest() != huella:
+            informar("La actualización no se pudo verificar")
             return False
         if os.name == "nt":
             lanzar(temporal, "--aplicar-actualizacion", destino)
@@ -86,6 +89,7 @@ def actualizar():
             lanzar(destino)
         return True
     except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        informar("No se pudo comprobar o instalar la actualización")
         return False
     finally:
         if temporal:
@@ -131,9 +135,10 @@ def iniciar():
                         break
                     except OSError:
                         time.sleep(0.25)
-    if not actualizar():
+    estado = []
+    if not actualizar(estado.append):
         from interfaz_descubrir import main
-        main()
+        main(estado[0] if estado else "")
 
 
 if __name__ == "__main__":

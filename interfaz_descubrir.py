@@ -8,6 +8,7 @@ import secrets
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from actualizador import VERSION
 from auxiliar_ssss import INSTALACION_LINUX, RUTA_GUARDADA, localizar_juego
 from instalacion_online import preparar_instalacion, respaldos_sala, restaurar_sala_al_abrir
 from partida_base import destino_partida, instalar_partida
@@ -45,7 +46,7 @@ def ruta_inicial():
 
 
 class Ventana:
-    def __init__(self, raiz):
+    def __init__(self, raiz, estado_actualizacion=""):
         self.raiz = raiz
         self.eventos = SimpleQueue()
         self.comandos = Queue()
@@ -90,7 +91,10 @@ class Ventana:
         self.capacidad = tk.StringVar(value="4")
         self.estado_salas = tk.StringVar(value="Vincula Discord para ver las salas disponibles.")
 
-        raiz.title("SSSS Online")
+        titulo = f"SSSS Online {VERSION}"
+        if estado_actualizacion:
+            titulo += f" · {estado_actualizacion}"
+        raiz.title(titulo)
         icono = Path(__file__).resolve().parent / "recursos" / "ssss-online.png"
         raiz.iconphoto(True, tk.PhotoImage(master=raiz, file=str(icono)))
         raiz.minsize(595, 635)
@@ -787,9 +791,9 @@ class Ventana:
         self.raiz.after(75, self.leer_eventos)
 
 
-def main():
+def main(estado_actualizacion=""):
     raiz = tk.Tk()
-    Ventana(raiz)
+    Ventana(raiz, estado_actualizacion)
     raiz.mainloop()
 
 
