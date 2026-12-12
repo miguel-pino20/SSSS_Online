@@ -52,6 +52,7 @@ class Ventana:
         self.comandos = Queue()
         self.cancelacion = Event()
         self.activa = False
+        self.desconectando_discord = False
         self.vinculando = False
         self.ruta_preparada = None
         self.revision_ruta = None
@@ -123,7 +124,7 @@ class Ventana:
         self.avatar = ttk.Label(cuenta)
         self.avatar.pack(side="left")
         ttk.Label(cuenta, textvariable=self.identidad, wraplength=355).pack(side="left")
-        self.discord = ttk.Button(cuenta, text="Vincular Discord", command=self.vincular)
+        self.discord = ttk.Button(cuenta, text="Vincular Discord", command=self.cambiar_sesion_discord)
         self.discord.pack(side="right", padx=(8, 0))
 
         ttk.Label(panel, text="Carpeta de SSSS").grid(row=2, column=0, sticky="w")
@@ -454,6 +455,20 @@ class Ventana:
         self.raiz.clipboard_append(self.codigo_creado.get())
         self.detalle.set("Código copiado.")
 
+    def cambiar_sesion_discord(self):
+        if self.perfil is None:
+            self.vincular()
+            return
+        try:
+            archivo_sesion().unlink(missing_ok=True)
+        except OSError as error:
+            messagebox.showerror("Desconectar Discord", str(error), parent=self.raiz)
+            return
+        self.desconectando_discord = True
+        self.estado.set("Desconectando Discord…")
+        self.controles()
+        self.comandos.put(("salir", None))
+
     def vincular(self, automatico=False):
         self.intento_sesion = True
         self.cancelacion.clear()
@@ -619,15 +634,17 @@ class Ventana:
             self.eventos.put(("fin", error))
 
     def controles(self):
-        ocupada = self.activa or self.vinculando or self.entrando or self.cerrando or self.instalando_partida
+        ocupada = (self.activa or self.vinculando or self.entrando or self.cerrando
+                   or self.instalando_partida or self.desconectando_discord)
         self.boton_restaurar.state(["disabled" if ocupada else "!disabled"])
         lista = self.ruta_preparada is not None and not ocupada
         self.boton_monedas.state(["!disabled" if lista else "disabled"])
         self.boton_partida.state(["!disabled" if lista else "disabled"])
         online = self.modo.get() == "online"
         habilitar_sala = "!disabled" if online and self.perfil is not None and lista else "disabled"
-        self.discord.state(["!disabled" if online and self.api and self.perfil is None and not ocupada
-                            else "disabled"])
+        self.discord.configure(text="Desconectar Discord" if self.perfil else "Vincular Discord")
+        puede_discord = not ocupada and (self.perfil is not None or (online and self.api))
+        self.discord.state(["!disabled" if puede_discord else "disabled"])
         self.buscar.state(["disabled" if ocupada else "!disabled"])
         for nombre in ("crear", "unirse"):
             self.pestanas[nombre].state(["!disabled" if online else "disabled"])
@@ -680,6 +697,9 @@ class Ventana:
             self.cerrar_directorio()
 
     def cerrar_directorio(self):
+        if self.desconectando_discord:
+            self.cerrando = True
+            return
         if self.perfil is None:
             self.raiz.destroy()
             return
@@ -696,8 +716,20 @@ class Ventana:
                 break
 
             if evento == "directorio_cerrado":
-                self.raiz.destroy()
-                return
+                if self.cerrando:
+                    self.raiz.destroy()
+                    return
+                self.desconectando_discord = False
+                self.perfil = None
+                self.identidad.set("Discord sin vincular")
+                self.avatar.configure(image="", padding=0)
+                self.imagen_avatar = None
+                self.mostrar_salas([])
+                self.estado_salas.set("")
+                self.estado.set("Discord desconectado")
+                self.aviso.set("Puedes vincular otra cuenta de Discord.")
+                self.controles()
+                continue
             if evento in ("partida_instalada", "partida_error"):
                 self.instalando_partida = False
                 self.controles()
