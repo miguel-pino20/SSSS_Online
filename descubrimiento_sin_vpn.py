@@ -3,14 +3,12 @@
 
 import argparse
 import asyncio
-import configparser
 from contextlib import ExitStack, contextmanager
 import secrets
 import socket
 
 from auxiliar_ssss import localizar_juego
 from configuracion_juego import ajustar_conectividad, configurar_online
-from partida_base import instalar_si_falta
 from perfil_discord import escribir_perfil
 from prueba_udp_directa import (
     CODIGO_SALA, PUERTO, SERVIDOR, detectar_ip_local, encontrar_grupo, encontrar_rival,
@@ -69,20 +67,12 @@ def preparar_config(stack, carpeta, puesto, rivales):
     preparar_red(stack, carpeta, PUERTOS_JUEGO[puesto], destinos)
 
 
-def preparar_partida(carpeta, online, informar):
-    try:
-        instalar_si_falta(carpeta, online)
-    except (OSError, ValueError, configparser.Error) as error:
-        informar("detalle", f"No se pudo instalar la partida base: {error}")
-
-
 def ejecutar_lan(ruta_juego, cancelacion, informar):
     carpeta = localizar_juego(ruta_juego) / "steam_settings"
     if cancelacion.is_set():
         return
     informar("preparando", "Configurando SSSS para la red local…")
     configurar_online(carpeta)
-    preparar_partida(carpeta, False, informar)
     with ExitStack() as stack:
         # Las direcciones de difusión de las interfaces las detecta el emulador.
         preparar_red(stack, carpeta, PUERTOS_JUEGO["A"], "")
@@ -110,7 +100,6 @@ def ejecutar_sala(ruta_juego, jugador, codigo, host=SERVIDOR, puerto=PUERTO, *,
             return
         informar("preparando", "Configurando el perfil y los ajustes online de SSSS…")
         configurar_online(carpeta)
-        preparar_partida(carpeta, True, informar)
         if perfil is not None:
             escribir_perfil(carpeta, perfil)
         if cancelado():

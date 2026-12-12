@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from auxiliar_ssss import INSTALACION_LINUX, RUTA_GUARDADA, localizar_juego
+from instalacion_online import preparar_instalacion
 from partida_base import destino_partida, instalar_partida
 from descubrimiento_sin_vpn import ejecutar_lan, ejecutar_sala
 from discord_cliente import (
@@ -51,6 +52,8 @@ class Ventana:
         self.cancelacion = Event()
         self.activa = False
         self.vinculando = False
+        self.ruta_preparada = None
+        self.revision_ruta = None
         self.instalando_partida = False
         self.entrando = False
         self.cerrando = False
@@ -157,6 +160,9 @@ class Ventana:
                   wraplength=505).pack(anchor="w", pady=(5, 0))
 
         self.controles()
+        self.ruta.trace_add("write", self.programar_configuracion)
+        self.campo_ruta.bind("<Return>", lambda _: self.programar_configuracion())
+        self.programar_configuracion()
         raiz.after(75, self.leer_eventos)
         if self.api and not es_lan:
             self.vincular(automatico=True)
@@ -253,6 +259,28 @@ class Ventana:
         self.mostrar_modo()
         return vista
 
+    def programar_configuracion(self, *_):
+        if self.revision_ruta is not None:
+            self.raiz.after_cancel(self.revision_ruta)
+        self.ruta_preparada = None
+        self.controles()
+        self.revision_ruta = self.raiz.after(350, self.configurar_carpeta)
+
+    def configurar_carpeta(self):
+        self.revision_ruta = None
+        ruta = self.ruta.get().strip()
+        if self.cerrando or not ruta:
+            return
+        try:
+            juego = localizar_juego(ruta, requiere_settings=False)
+            preparar_instalacion(juego, self.perfil)
+        except Exception as error:
+            self.detalle.set(str(error))
+        else:
+            self.ruta_preparada = juego
+            self.detalle.set("Configuración del juego lista.")
+        self.controles()
+
     def instalar_guardado(self):
         try:
             if not self.ruta.get().strip():
@@ -262,9 +290,8 @@ class Ventana:
         except Exception as error:
             messagebox.showerror("Partida base", str(error), parent=self.raiz)
             return
-        aviso = "Cierra el juego antes de continuar."
-        if reemplazar:
-            aviso += " Se guardará una copia de tu partida actual antes de reemplazarla."
+        aviso = ("Cierra SSSS. Se instalará la partida base. "
+                 "Si se modifica tu partida, se guardará una copia.")
         if not messagebox.askyesno("Instalar partida base", aviso + "\n\n¿Instalar ahora?",
                                    default=messagebox.NO, parent=self.raiz):
             return
@@ -551,9 +578,10 @@ class Ventana:
 
     def controles(self):
         ocupada = self.activa or self.vinculando or self.entrando or self.cerrando or self.instalando_partida
-        self.boton_partida.state(["disabled" if ocupada else "!disabled"])
+        lista = self.ruta_preparada is not None and not ocupada
+        self.boton_partida.state(["!disabled" if lista else "disabled"])
         online = self.modo.get() == "online"
-        habilitar_sala = "!disabled" if online and self.perfil is not None and not ocupada else "disabled"
+        habilitar_sala = "!disabled" if online and self.perfil is not None and lista else "disabled"
         self.discord.state(["!disabled" if online and self.api and self.perfil is None and not ocupada
                             else "disabled"])
         self.buscar.state(["disabled" if ocupada else "!disabled"])
@@ -561,7 +589,7 @@ class Ventana:
             self.pestanas[nombre].state(["!disabled" if online else "disabled"])
         for boton in self.radios_modo:
             boton.state(["disabled" if ocupada else "!disabled"])
-        self.activar_lan.state(["!disabled" if not online and not ocupada else "disabled"])
+        self.activar_lan.state(["!disabled" if not online and lista else "disabled"])
         for control in (self.crear, self.unirse, self.publicar, self.elegir_capacidad):
             control.state([habilitar_sala])
         sala = self.sala_seleccionada()

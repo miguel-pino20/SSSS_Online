@@ -24,7 +24,7 @@ INSTALACION_LINUX = (Path.home() / "Games/saint-seiya-soldiers-soul/drive_c/Game
 IP_RIVAL = {"A": "10.203.75.2", "B": "10.203.75.1"}
 
 
-def localizar_juego(ruta):
+def localizar_juego(ruta, *, requiere_settings=True):
     if ruta is None:
         if (Path.cwd() / "SSSS.exe").is_file():
             return Path.cwd()
@@ -37,8 +37,10 @@ def localizar_juego(ruta):
     carpeta = Path(ruta.strip().strip('"')).expanduser().resolve()
     if carpeta.name.lower() == "ssss.exe":
         carpeta = carpeta.parent
-    if not (carpeta / "SSSS.exe").is_file() or not (carpeta / "steam_settings").is_dir():
-        raise ValueError(f"No encontré SSSS.exe y steam_settings en {carpeta}.")
+    if not (carpeta / "SSSS.exe").is_file():
+        raise ValueError(f"No encontré SSSS.exe en {carpeta}. Usa Examinar para seleccionar la carpeta del juego.")
+    if requiere_settings and not (carpeta / "steam_settings").is_dir():
+        raise ValueError("Falta steam_settings. Selecciona la carpeta del juego en SSSS Online para prepararla.")
     RUTA_GUARDADA.write_text(str(carpeta) + "\n", encoding="utf-8")
     return carpeta
 

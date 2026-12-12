@@ -1,0 +1,54 @@
+"""Prepara una instalación de SSSS a partir de los archivos del paquete online."""
+import os
+from pathlib import Path, PureWindowsPath
+
+from configuracion_juego import ajustar_opcion, configurar_online, guardar_ajuste
+from partida_base import destino_partida, NOMBRE
+from perfil_discord import escribir_perfil
+
+PAQUETE = Path(__file__).resolve().parent / "recursos" / "online"
+
+
+def ruta_anterior(carpeta):
+    """Recupera la ubicación CODEX si se borró el INI y allí sigue el guardado."""
+    if (carpeta / "configs.user.ini").exists():
+        return None
+    destino = destino_partida(carpeta)
+    roaming = destino.parents[3]
+    base = roaming / "Steam" / "CODEX"
+    remote = base / "348710" / "remote"
+    if destino.exists() or not remote.is_dir():
+        return None
+    if not any(p.name.casefold() == NOMBRE.casefold() for p in remote.iterdir()):
+        return None
+    if os.name == "nt":
+        return str(base)
+    unidad = next(p for p in base.parents if p.name == "drive_c")
+    return str(PureWindowsPath("C:/", *base.relative_to(unidad).parts))
+
+
+def preparar_instalacion(juego, perfil):
+    carpeta = juego / "steam_settings"
+    for nombre in ("configs.main.ini", "custom_broadcasts.txt"):
+        if (carpeta / (nombre + ".antes-proxy")).exists():
+            raise ValueError("Hay una configuración de sala pendiente de restaurar. Finaliza la sesión primero.")
+    archivos = ("steam_api_real.dll", "steam_api.dll", "sssspatcher.ini",
+                "steam_settings/steam_appid.txt", "steam_settings/steam_interfaces.txt",
+                "steam_settings/configs.main.ini", "steam_settings/configs.app.ini")
+    recursos = {nombre: (PAQUETE / nombre).read_bytes() for nombre in archivos}
+    ruta = ruta_anterior(carpeta)
+    carpeta.mkdir(exist_ok=True)
+    for nombre, datos in recursos.items():
+        destino = juego / nombre
+        if destino.exists() and not nombre.endswith(".dll"):
+            continue
+        anterior = destino.read_bytes() if destino.exists() else b""
+        guardar_ajuste(destino, anterior, datos, ".antes-ssss-online")
+    if ruta:
+        archivo = carpeta / "configs.user.ini"
+        contenido = ajustar_opcion(b"", b"[user::saves]", b"local_save_path", ruta.encode("utf-8"))
+        guardar_ajuste(archivo, b"", contenido, ".antes-ssss-online")
+    configurar_online(carpeta)
+    if perfil is not None:
+        escribir_perfil(carpeta, perfil)
+    return destino_partida(carpeta)
