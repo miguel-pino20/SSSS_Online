@@ -7,10 +7,55 @@ Linux:
   python3 -m pip install -r requirements-descubrir.txt
 Windows: py -3 -m pip install -r requirements-descubrir.txt
 
+INTERFAZ GRÁFICA
+
+Ejecuten ./Descubrir-GUI-Linux.sh en Linux o abran
+Descubrir-GUI-Windows.bat en Windows. Si falta Tkinter en Linux,
+instalen el paquete de Tkinter correspondiente a su distribución.
+Configuren la URL de Jellymangel según JELLYMANGEL-DISCORD.md y
+pulsen Vincular Discord la primera vez. El GUI retoma la sesión
+guardada al volver a abrir mientras Jellymangel la reconozca.
+Cerrado SSSS, seleccionen su carpeta en
+Examinar. En la sección Crear, el anfitrión elige 2, 3 o 4 jugadores y
+pulsa Crear sala. El código para invitar aparece en esa sección.
+Al crear o unirse a una sala, el auxiliar aplica el perfil vinculado,
+habilita la clasificación compartida y prepara el guardado de la
+constelación. También activa la red y configura los puertos del juego
+para esa sesión. La constelación y el título se eligen en la tarjeta
+de jugador de SSSS.
+Una sala de grupo espera a que entren los jugadores indicados.
+Si el anfitrión muestra la sala en el listado,
+el invitado abre Unirse, selecciona la sala y pulsa Entrar a la sala, o hace doble
+clic. El GUI rellena el código e inicia la conexión. Para una sala
+privada, el anfitrión comparte el código y el invitado pulsa Unirse
+con código. Cuando ambos vean Enlace directo listo, abran
+SSSS, creen la sala dentro del juego y búsquenla desde el invitado.
+Cierren SSSS y pulsen Finalizar sesión para restaurar la configuración.
+En una sala de dos, si el anfitrión sale y el invitado conectado
+entró desde el listado, Jellymangel le ofrece Reabrir sala.
+En una sala de grupo, si un jugador sale, los enlaces entre los
+demás se mantienen. El juego controla la continuidad de la partida.
+La sala de grupo queda cerrada a incorporaciones una vez reunidos
+los jugadores seleccionados.
+
+RED LOCAL
+
+En Configuración, seleccionen Red local y pulsen Preparar red
+local en ambas PCs con SSSS cerrado. El juego detecta las salas
+de la misma red mediante difusión, sin escribir IPs.
+Cuando ambas ventanas indiquen Red local lista, abran el juego y
+creen o busquen la sala dentro de SSSS. No requiere cuenta de Discord
+ni conexión al coordinador. Cierren el juego antes de usar Finalizar
+sesión para restaurar los ajustes de descubrimiento.
+
+POR TERMINAL
+
 1. En ambos equipos, cierren SSSS y el auxiliar anterior.
    Desactiven los túneles ZeroTier y WireGuard usados para SSSS.
 2. Ambos ejecuten Descubrir-Linux.sh o Descubrir-Windows.bat.
    El anfitrión elige A y comparte el código. El invitado elige B.
+   Para crear un grupo desde la consola, el anfitrión añade
+   --crear --jugadores 3 o --crear --jugadores 4 al comando.
 3. Cuando ambos vean «Enlace directo listo», abran SSSS.
    A crea la sala en el juego. B pulsa Buscar sala.
 4. Anoten si aumentan los contadores de UDP y conexiones TCP.

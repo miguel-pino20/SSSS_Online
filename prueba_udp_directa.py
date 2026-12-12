@@ -11,6 +11,28 @@ import time
 SERVIDOR = "207.180.228.141"
 PUERTO = 47601
 CODIGO = re.compile(r"[0-9a-f]{24}")
+CODIGO_SALA = re.compile(r"(?:[34]-)?[0-9a-f]{24}")
+PUESTOS = "ABCD"
+
+
+def registrar_grupo(grupos, codigo, accion, capacidad, origen, ahora):
+    if not CODIGO.fullmatch(codigo) or accion not in ("H", "I") or capacidad not in (3, 4):
+        return None
+    if codigo not in grupos:
+        if accion != "H" or len(grupos) >= 128:
+            return f"W {codigo} 0 {capacidad}"
+        grupos[codigo] = ahora + 105, capacidad, [origen]
+    _, limite, jugadores = grupos[codigo]
+    if limite != capacidad or (accion == "H" and jugadores[0] != origen):
+        return None
+    if origen not in jugadores:
+        if len(jugadores) >= limite:
+            return f"F {codigo}"
+        jugadores.append(origen)
+    if len(jugadores) < limite:
+        return f"W {codigo} {len(jugadores)} {limite}"
+    puestos = " ".join(f"{ip}:{puerto}" for ip, puerto in jugadores)
+    return f"M {codigo} {jugadores.index(origen)} {puestos}"
 
 
 def leer(sock, espera):
@@ -24,11 +46,19 @@ def leer(sock, espera):
 
 def coordinar(sock):
     salas = {}
+    grupos = {}
     print(f"Escuchando UDP en {sock.getsockname()}", flush=True)
     while True:
         mensaje, origen = leer(sock, 1)
         ahora = time.monotonic()
         salas = {codigo: sala for codigo, sala in salas.items() if sala[0] > ahora}
+        grupos = {codigo: sala for codigo, sala in grupos.items() if sala[0] > ahora}
+        if len(mensaje) == 4 and mensaje[0] == "G" and mensaje[3] in ("3", "4"):
+            respuesta = registrar_grupo(grupos, mensaje[1], mensaje[2], int(mensaje[3]),
+                                        origen, ahora)
+            if respuesta:
+                sock.sendto(respuesta.encode("ascii"), origen)
+            continue
         if len(mensaje) != 3 or mensaje[0] != "J" or mensaje[2] not in ("A", "B"):
             continue
         _, codigo, jugador = mensaje
@@ -48,23 +78,63 @@ def coordinar(sock):
             sock.sendto(f"W {codigo}".encode(), origen)
 
 
-def encontrar_rival(sock, servidor, codigo, jugador):
+def encontrar_rival(sock, servidor, codigo, jugador, *, cancelado=None, al_contactar=None):
     consulta = f"J {codigo} {jugador}".encode()
     limite = time.monotonic() + 90
     confirmado = False
     while time.monotonic() < limite:
+        if cancelado is not None and cancelado():
+            return None
         sock.sendto(consulta, servidor)
         mensaje, origen = leer(sock, 0.7)
         if origen != servidor or mensaje[1:2] != [codigo]:
             continue
         if not confirmado:
-            print("Coordinador contactado. Esperando al otro jugador…", flush=True)
+            mensaje_estado = "Coordinador contactado. Esperando al otro jugador…"
+            if al_contactar is None:
+                print(mensaje_estado, flush=True)
+            else:
+                al_contactar(mensaje_estado)
             confirmado = True
         if len(mensaje) == 4 and mensaje[0] == "M":
             return mensaje[2], int(mensaje[3])
     if confirmado:
         raise OSError("El coordinador respondió, pero el otro jugador no entró en la sala.")
     raise OSError("El coordinador UDP no respondió. La conexión directa aún no se probó.")
+
+
+def encontrar_grupo(sock, servidor, codigo, anfitrion, cancelar, informar):
+    capacidad, identificador = codigo.split("-", 1)
+    total = int(capacidad)
+    consulta = f"G {identificador} {'H' if anfitrion else 'I'} {capacidad}".encode()
+    limite = time.monotonic() + 90
+    ultimo = None
+    while not cancelar() and time.monotonic() < limite:
+        sock.sendto(consulta, servidor)
+        respuesta, origen = leer(sock, 0.7)
+        if origen != servidor or respuesta[1:2] != [identificador]:
+            continue
+        if respuesta[0] == "F":
+            raise OSError("La sala ya está llena.")
+        if respuesta[0] == "W" and len(respuesta) == 4 and respuesta[2] != ultimo:
+            ultimo = respuesta[2]
+            informar("ocupacion", int(ultimo))
+            informar("esperando", f"Esperando jugadores ({ultimo}/{total})…")
+        if respuesta[0] == "M" and len(respuesta) == total + 3:
+            indice = int(respuesta[2])
+            if not 0 <= indice < total:
+                continue
+            rivales = {}
+            for i, direccion in enumerate(respuesta[3:]):
+                ip, puerto = direccion.split(":")
+                socket.inet_aton(ip)
+                if i != indice:
+                    rivales[PUESTOS[i]] = (ip, int(puerto))
+            informar("ocupacion", total)
+            informar("conectando", f"{total} jugadores en la sala. Abriendo enlaces directos…")
+            return PUESTOS[indice], rivales
+    if not cancelar():
+        raise OSError(f"No se reunieron los {total} jugadores antes de que cerrara la sala.")
 
 
 def probar(sock, rival, codigo):

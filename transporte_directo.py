@@ -1,7 +1,7 @@
 """Reenvío local de SSSS sobre el socket UDP abierto entre los jugadores."""
 
 import asyncio
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from datetime import datetime, timedelta, timezone
 import hmac
 import socket
@@ -110,6 +110,7 @@ class QuicSala(QuicConnectionProtocol):
         if isinstance(evento, events.HandshakeCompleted):
             self.sala.quic = self
             self.sala.listo.set()
+            self.sala.informar("listo", "Enlace directo listo. Abre SSSS para probar UDP y TCP.")
         elif isinstance(evento, events.ConnectionTerminated) and self.sala.quic is self:
             self.sala.terminado.set()
         elif isinstance(evento, events.StreamReset):
@@ -127,13 +128,15 @@ class QuicSala(QuicConnectionProtocol):
 
 
 class RedSala(asyncio.DatagramProtocol):
-    def __init__(self, rival, juego, jugador, codigo):
+    def __init__(self, rival, juego, jugador, codigo, informar, puesto_rival=None):
         self.rival = rival
         self.juego = juego
+        self.informar = informar
         self.clave = bytes.fromhex(codigo)
         self.cabecera = PREFIJO + jugador.encode("ascii")
-        self.cabecera_rival = PREFIJO + (b"B" if jugador == "A" else b"A")
-        self.cliente = jugador == "A"
+        puesto_rival = puesto_rival or ("B" if jugador == "A" else "A")
+        self.cabecera_rival = PREFIJO + puesto_rival.encode("ascii")
+        self.cliente = jugador < puesto_rival
         self.config = configuracion_quic(self.cliente)
         self.bucle = asyncio.get_running_loop()
         self.ultimo = self.bucle.time()
@@ -229,11 +232,11 @@ class RedSala(asyncio.DatagramProtocol):
                     asyncio.open_connection(*self.juego), timeout=5)
             self.tcp += 1
             if self.tcp == 1:
-                print("Primera conexión TCP de SSSS en reenvío directo.", flush=True)
+                self.informar("detalle", "Primera conexión TCP de SSSS en reenvío directo.")
             await enlazar_tcp(lector_tcp, escritor_tcp, lector_quic, escritor_quic)
             abortar = False
         except (OSError, EOFError, asyncio.TimeoutError) as error:
-            print(f"Conexión TCP de SSSS cerrada: {error}", flush=True)
+            self.informar("detalle", f"Conexión TCP de SSSS cerrada: {error}")
         finally:
             if abortar and escritor_quic is not None:
                 self.quic.abortar_flujo(escritor_quic)
@@ -242,10 +245,10 @@ class RedSala(asyncio.DatagramProtocol):
                 with suppress(OSError):
                     await escritor_tcp.wait_closed()
 
-    async def mantener(self):
+    async def mantener(self, cancelado):
         inicio = self.bucle.time()
         proximo_estado = inicio + 10
-        while True:
+        while not cancelado():
             ahora = self.bucle.time()
             if ahora - self.ultimo >= SILENCIO_MAXIMO:
                 raise OSError("El rival dejó de responder por UDP directo.")
@@ -255,13 +258,21 @@ class RedSala(asyncio.DatagramProtocol):
                 raise OSError("Se cerró el enlace QUIC directo.")
             self.enviar(b"H")
             if ahora >= proximo_estado and self.listo.is_set():
-                print(f"UDP juego → rival: {self.enviados} | rival → juego: {self.recibidos}"
-                      f" | descartados: {self.descartados} | conexiones TCP: {self.tcp}",
-                      flush=True)
+                self.informar("detalle",
+                              f"UDP juego → rival: {self.enviados} | rival → juego: {self.recibidos}"
+                              f" | descartados: {self.descartados} | conexiones TCP: {self.tcp}")
                 self.quic._quic.send_ping(0)
                 self.quic.transmit()
                 proximo_estado = ahora + 10
             await asyncio.sleep(1 if self.listo.is_set() else 0.25)
+
+    async def cerrar(self):
+        self.listo.clear()
+        activos = list(self.flujos)
+        for tarea in activos:
+            tarea.cancel()
+        await asyncio.gather(*activos, return_exceptions=True)
+        self.extremo.close()
 
 
 class TransporteQuic:
@@ -283,9 +294,10 @@ class UDPJuego(asyncio.DatagramProtocol):
         self.sala.udp_del_juego(datos, direccion)
 
 
-async def transportar(red, rival, local, escucha_tcp, puerto_juego, jugador, codigo):
+async def transportar(red, rival, local, escucha_tcp, puerto_juego, jugador, codigo, *,
+                      informar, cancelado):
     bucle = asyncio.get_running_loop()
-    sala = RedSala(rival, ("127.0.0.1", puerto_juego), jugador, codigo)
+    sala = RedSala(rival, ("127.0.0.1", puerto_juego), jugador, codigo, informar)
     red.setblocking(False)
     local.setblocking(False)
     escucha_tcp.setblocking(False)
@@ -296,21 +308,83 @@ async def transportar(red, rival, local, escucha_tcp, puerto_juego, jugador, cod
         try:
             transporte, _ = await bucle.create_datagram_endpoint(lambda: sala, sock=red)
             try:
-                async def avisar():
-                    await sala.listo.wait()
-                    print("Enlace directo listo. Abre SSSS para probar UDP y TCP.", flush=True)
-
-                aviso = asyncio.create_task(avisar())
                 try:
-                    await sala.mantener()
+                    await sala.mantener(cancelado)
                 finally:
-                    aviso.cancel()
-                    activos = list(sala.flujos)
-                    for tarea in activos:
-                        tarea.cancel()
-                    await asyncio.gather(aviso, *activos, return_exceptions=True)
-                    sala.extremo.close()
+                    await sala.cerrar()
             finally:
                 transporte.close()
         finally:
             sala.udp_local.close()
+
+
+class RedCompartida(asyncio.DatagramProtocol):
+    def __init__(self, enlaces):
+        self.enlaces = {enlace.rival: enlace for enlace in enlaces}
+
+    def connection_made(self, transporte):
+        for enlace in self.enlaces.values():
+            enlace.connection_made(transporte)
+
+    def datagram_received(self, datos, direccion):
+        enlace = self.enlaces.get(direccion)
+        if enlace is not None:
+            enlace.datagram_received(datos, direccion)
+
+
+async def transportar_grupo(red, rivales, proxies, puerto_juego, puesto, codigo, *,
+                            informar, cancelado):
+    bucle = asyncio.get_running_loop()
+    red.setblocking(False)
+    juego = "127.0.0.1", puerto_juego
+    enlaces = {}
+
+    def detalle(tipo, texto):
+        if tipo == "detalle":
+            informar(tipo, texto)
+
+    async with AsyncExitStack() as recursos:
+        for rival, direccion in rivales.items():
+            enlace = RedSala(direccion, juego, puesto, codigo, detalle, puesto_rival=rival)
+            enlaces[rival] = enlace
+            udp, tcp = proxies[rival]
+            udp.setblocking(False)
+            tcp.setblocking(False)
+            servidor = await asyncio.start_server(enlace.conexion_local, sock=tcp)
+            await recursos.enter_async_context(servidor)
+            enlace.udp_local, _ = await bucle.create_datagram_endpoint(
+                lambda sala=enlace: UDPJuego(sala), sock=udp)
+            recursos.callback(enlace.udp_local.close)
+
+        red_grupo = RedCompartida(enlaces.values())
+        transporte, _ = await bucle.create_datagram_endpoint(lambda: red_grupo, sock=red)
+        recursos.callback(transporte.close)
+        tareas = {asyncio.create_task(enlace.mantener(cancelado)): rival
+                  for rival, enlace in enlaces.items()}
+        listo = False
+        try:
+            while tareas and not cancelado():
+                terminadas, _ = await asyncio.wait(tareas, timeout=0.2,
+                                                  return_when=asyncio.FIRST_COMPLETED)
+                for tarea in terminadas:
+                    rival = tareas.pop(tarea)
+                    enlace = enlaces[rival]
+                    error = tarea.exception()
+                    red_grupo.enlaces.pop(enlace.rival, None)
+                    await enlace.cerrar()
+                    if error and not listo and not cancelado():
+                        raise OSError(f"No se pudo conectar con el jugador {rival}: {error}") from error
+                    if listo and not cancelado():
+                        informar("ocupacion", len(tareas) + 1)
+                        informar("detalle", f"El jugador {rival} salió de la sala.")
+                if not listo and tareas and all(enlace.listo.is_set() for enlace in enlaces.values()):
+                    listo = True
+                    informar("listo", "Enlaces directos listos. Abre SSSS.")
+            if listo and not cancelado():
+                raise OSError("Los demás jugadores salieron de la sala.")
+        finally:
+            for tarea in tareas:
+                tarea.cancel()
+            await asyncio.gather(*tareas, return_exceptions=True)
+            for rival in tareas.values():
+                await enlaces[rival].cerrar()
