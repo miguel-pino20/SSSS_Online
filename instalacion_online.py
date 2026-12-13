@@ -61,6 +61,13 @@ def restaurar_sala_al_abrir(juego):
         respaldo.replace(archivo)
 
 
+def activar_personajes(juego):
+    parche = juego / "sssspatcher.ini"
+    anterior = parche.read_bytes() if parche.exists() else b""
+    actualizado = ajustar_opcion(anterior, b"[GENERAL]", b"unlock_characters", b"true")
+    guardar_ajuste(parche, anterior, actualizado, ".antes-ssss-online")
+
+
 def preparar_instalacion(juego, perfil):
     carpeta = juego / "steam_settings"
     if respaldos_sala(juego):
@@ -77,6 +84,7 @@ def preparar_instalacion(juego, perfil):
             continue
         anterior = destino.read_bytes() if destino.exists() else b""
         guardar_ajuste(destino, anterior, datos, ".antes-ssss-online")
+    activar_personajes(juego)
     if ruta:
         archivo = carpeta / "configs.user.ini"
         contenido = ajustar_opcion(b"", b"[user::saves]", b"local_save_path", ruta.encode("utf-8"))

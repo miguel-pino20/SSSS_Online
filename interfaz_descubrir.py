@@ -12,7 +12,9 @@ from tkinter import filedialog, messagebox, ttk
 from actualizador import VERSION
 from tema_ssss import aplicar_tema
 from auxiliar_ssss import INSTALACION_LINUX, RUTA_GUARDADA, localizar_juego
-from instalacion_online import preparar_instalacion, respaldos_sala, restaurar_sala_al_abrir
+from instalacion_online import (
+    activar_personajes, preparar_instalacion, respaldos_sala, restaurar_sala_al_abrir,
+)
 from partida_base import destino_partida, instalar_partida
 from descubrimiento_sin_vpn import ejecutar_lan, ejecutar_sala
 from discord_cliente import (
@@ -363,14 +365,15 @@ class Ventana:
         try:
             if not self.ruta.get().strip():
                 raise ValueError("Selecciona la carpeta que contiene SSSS.exe.")
-            destino = destino_partida(localizar_juego(self.ruta.get()) / "steam_settings")
+            juego = localizar_juego(self.ruta.get())
+            destino = destino_partida(juego / "steam_settings")
             reemplazar = destino.exists()
             if solo_monedas and not reemplazar:
                 raise ValueError("Abre SSSS una vez para crear tu partida y luego ciérralo.")
         except Exception as error:
             messagebox.showerror("Partida base", str(error), parent=self.raiz)
             return
-        aviso = ("Cierra SSSS. Se instalará la partida base. "
+        aviso = ("Cierra SSSS. Se instalará la partida base y se activará el desbloqueo de personajes. "
                  "Si se modifica tu partida, se guardará una copia.")
         titulo = "Aplicar monedas" if solo_monedas else "Instalar partida base"
         if solo_monedas:
@@ -387,6 +390,9 @@ class Ventana:
                 resultado = instalar_partida(destino, online=True, reemplazar=reemplazar,
                                             solo_monedas=solo_monedas)
                 resultado = resultado or "Se conservó una partida creada durante la instalación."
+                if not solo_monedas:
+                    activar_personajes(juego)
+                    resultado += " Desbloqueo de personajes activado en el parche."
                 self.eventos.put(("partida_instalada", resultado))
             except Exception as error:
                 self.eventos.put(("partida_error", str(error)))
