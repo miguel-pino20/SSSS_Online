@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
+from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
@@ -39,6 +40,35 @@ VIGENCIA_INVITADO = 45
 VIGENCIA_TRASPASO = 90
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 CODIGO_SALA = re.compile(r"(?:[34]-)?[0-9a-f]{24}")
+
+
+def pagina_discord(titulo, mensaje):
+    return f"""<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(titulo)} · SSSS Online</title>
+<style>
+  :root {{ color-scheme: dark; font-family: system-ui, sans-serif; }}
+  body {{ margin: 0; min-height: 100svh; display: grid; place-items: center;
+          background: #0b1220; color: #f1f5f9; }}
+  main {{ box-sizing: border-box; width: min(36rem, calc(100% - 2rem));
+          padding: clamp(1.5rem, 5vw, 3rem); background: #172338;
+          border: 1px solid #364c6a; border-radius: 1rem; }}
+  header {{ color: #a9caff; font-weight: 700; }}
+  h1 {{ margin: .75rem 0; }}
+  p {{ margin: 0; line-height: 1.6; color: #d8e3f1; }}
+</style>
+</head>
+<body>
+<main>
+<header>SSSS Online</header>
+<h1>{escape(titulo)}</h1>
+<p>{escape(mensaje)}</p>
+</main>
+</body>
+</html>"""
 
 
 class ErrorAPI(Exception):
@@ -431,10 +461,12 @@ class Peticion(BaseHTTPRequestHandler):
             self.server.perfiles.completar(parametros.get("state", [""])[0],
                                           parametros.get("code", [""])[0])
         except ErrorAPI as error:
-            self.responder(error.codigo, str(error), "text/plain")
+            self.responder(error.codigo, pagina_discord("No se pudo vincular Discord", str(error)),
+                           "text/html")
         else:
-            self.responder(HTTPStatus.OK, "Discord vinculado. Puedes volver a Descubrir.",
-                           "text/plain")
+            self.responder(HTTPStatus.OK, pagina_discord(
+                "Discord vinculado", "Ya puedes cerrar esta pestaña y volver a SSSS Online."),
+                "text/html")
 
 
 def main():
