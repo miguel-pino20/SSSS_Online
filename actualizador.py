@@ -16,7 +16,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-VERSION = "V0.0.5B"
+VERSION = "V0.0.6B"
 REPO = "miguel-pino20/SSSS_Online"
 RELEASES = f"https://api.github.com/repos/{REPO}/releases/latest"
 VERSION_VALIDA = re.compile(r"V(\d+)\.(\d+)\.(\d+)([A-Z]?)")
@@ -165,12 +165,15 @@ def comprobar_con_ventana():
     import tkinter as tk
     from tkinter import ttk
 
+    from tema_ssss import aplicar_tema
+
     raiz = tk.Tk()
+    aplicar_tema(raiz)
     raiz.title("Actualizar SSSS Online")
     raiz.resizable(False, False)
     panel = ttk.Frame(raiz, padding=24)
     panel.pack(fill="both", expand=True)
-    ttk.Label(panel, text="SSSS Online", font=("TkDefaultFont", 15, "bold")).pack(anchor="w")
+    ttk.Label(panel, text="SSSS Online", style="Titulo.TLabel").pack(anchor="w")
     estado = tk.StringVar(value="Buscando actualizaciones…")
     ttk.Label(panel, textvariable=estado).pack(anchor="w", pady=(10, 6))
     barra = ttk.Progressbar(panel, mode="indeterminate", length=340)

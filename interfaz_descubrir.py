@@ -6,9 +6,11 @@ from queue import Empty, Queue, SimpleQueue
 from threading import Event, Thread
 import secrets
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 from actualizador import VERSION
+from tema_ssss import aplicar_tema
 from auxiliar_ssss import INSTALACION_LINUX, RUTA_GUARDADA, localizar_juego
 from instalacion_online import preparar_instalacion, respaldos_sala, restaurar_sala_al_abrir
 from partida_base import destino_partida, instalar_partida
@@ -20,7 +22,7 @@ from discord_cliente import (
 from perfil_discord import url_api_configurada
 from prueba_udp_directa import CODIGO_SALA
 
-PESTANAS = ("crear", "unirse", "configuracion")
+PESTANAS = ("crear", "unirse", "configuracion", "ayuda")
 
 
 def preferencias_locales():
@@ -100,17 +102,7 @@ class Ventana:
         raiz.iconphoto(True, tk.PhotoImage(master=raiz, file=str(icono)))
         raiz.minsize(595, 635)
         raiz.protocol("WM_DELETE_WINDOW", self.cerrar)
-        estilo = ttk.Style(raiz)
-        estilo.theme_use("clam")
-        estilo.configure("TFrame", background="#edf2f7")
-        estilo.configure("TLabel", background="#edf2f7", foreground="#17293e")
-        estilo.configure("Titulo.TLabel", font=("TkDefaultFont", 22, "bold"))
-        estilo.configure("Estado.TLabel", font=("TkDefaultFont", 11, "bold"))
-        estilo.configure("Detalle.TLabel", foreground="#40566c")
-        estilo.configure("Principal.TButton", background="#165587", foreground="white")
-        estilo.map("Principal.TButton", background=[("disabled", "#667d91"),
-                                                   ("active", "#104467")])
-        raiz.configure(background="#edf2f7")
+        aplicar_tema(raiz)
 
         panel = ttk.Frame(raiz, padding=24)
         panel.pack(fill="both", expand=True)
@@ -134,7 +126,7 @@ class Ventana:
         navegacion = ttk.Frame(panel)
         navegacion.grid(row=4, column=0, sticky="ew", pady=(16, 0))
         self.pestanas = {}
-        for columna, (ident, titulo) in enumerate(zip(PESTANAS, ("Crear", "Unirse", "Configuración"))):
+        for columna, (ident, titulo) in enumerate(zip(PESTANAS, ("Crear", "Unirse", "Configuración", "Ayuda"))):
             navegacion.columnconfigure(columna, weight=1, uniform="secciones")
             boton = ttk.Button(navegacion, text=titulo,
                                command=lambda vista=ident: self.mostrar_vista(vista))
@@ -145,7 +137,8 @@ class Ventana:
         self.contenedor.grid(row=5, column=0, sticky="nsew", pady=(12, 8))
         self.vistas = {"crear": self.vista_crear(self.contenedor),
                        "unirse": self.vista_unirse(self.contenedor),
-                       "configuracion": self.vista_configuracion(self.contenedor)}
+                       "configuracion": self.vista_configuracion(self.contenedor),
+                       "ayuda": self.vista_ayuda(self.contenedor)}
         self.actualizar_pestanas()
         self.vistas[self.vista].place(relwidth=1, relheight=1)
         raiz.update_idletasks()
@@ -271,6 +264,54 @@ class Ventana:
                                          command=self.restaurar_sala)
         self.boton_restaurar.grid(row=5, column=0, sticky="w", pady=(8, 0))
         self.mostrar_modo()
+        return vista
+
+    def vista_ayuda(self, padre):
+        temas = {
+            "Configurar el juego": (
+                "Cierra SSSS y pulsa Examinar. Selecciona la carpeta que contiene SSSS.exe.",
+                "Espera el mensaje «Configuración del juego lista» y vincula Discord.",
+                "Si quieres aplicar la partida base, usa el botón en Configuración con el juego cerrado.",
+            ),
+            "Crear una sala": (
+                "Con el juego cerrado, entra en Crear, elige la capacidad y pulsa Crear sala.",
+                "Comparte el código o deja marcada la opción para mostrar la sala en el listado.",
+                "Cuando aparezca «Enlace directo listo», abre SSSS y crea la partida en Batalla de jugador.",
+            ),
+            "Unirse a una sala": (
+                "Con el juego cerrado, entra en Unirse. Selecciona una sala del listado o pega su código.",
+                "Pulsa Entrar a la sala o Unirse con código, según corresponda.",
+                "Espera «Enlace directo listo». Abre SSSS y busca la partida en Batalla de jugador.",
+            ),
+            "Recuperar una configuración bloqueada": (
+                "Cierra SSSS. Si el auxiliar tiene una sesión activa, pulsa Finalizar sesión.",
+                "Cierra las otras instancias de SSSS Online y vuelve a abrir el auxiliar para que intente recuperar la configuración.",
+                "Si sigue bloqueada, ve a Configuración, pulsa Restaurar configuración de sala y confirma. Espera «Configuración del juego lista».",
+            ),
+        }
+        vista = ttk.Frame(padre, padding=(0, 4))
+        vista.columnconfigure(0, weight=1)
+        ttk.Label(vista, text="Guía de SSSS Online", style="Estado.TLabel").grid(sticky="w")
+        selector = ttk.Combobox(vista, values=tuple(temas), state="readonly", width=41)
+        selector.grid(sticky="ew", pady=(8, 12))
+        pasos = ttk.Label(vista, justify="left", wraplength=500)
+        pasos.grid(sticky="nw")
+
+        def mostrar(_=None):
+            pasos.configure(text="\n\n".join(
+                f"{numero}. {paso}" for numero, paso in enumerate(temas[selector.get()], 1)
+            ))
+
+        selector.bind("<<ComboboxSelected>>", mostrar)
+        selector.current(0)
+        mostrar()
+        comunidad = ttk.Frame(vista)
+        comunidad.grid(sticky="w", pady=(14, 0))
+        ttk.Button(comunidad, text="Servidor de Discord",
+                   command=lambda: webbrowser.open("https://discord.gg/4NEbFUR8fR")).pack(side="left")
+        ttk.Button(comunidad, text="Comunidad de WhatsApp",
+                   command=lambda: webbrowser.open(
+                       "https://chat.whatsapp.com/FoJYu2Ai5GUAIQuMvEY704")).pack(side="left", padx=(8, 0))
         return vista
 
     def restaurar_sala(self):
