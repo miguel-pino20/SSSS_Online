@@ -16,7 +16,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-VERSION = "V0.0.8B"
+VERSION = "V0.0.9B"
 REPO = "miguel-pino20/SSSS_Online"
 RELEASES = f"https://api.github.com/repos/{REPO}/releases/latest"
 VERSION_VALIDA = re.compile(r"V(\d+)\.(\d+)\.(\d+)([A-Z]?)")

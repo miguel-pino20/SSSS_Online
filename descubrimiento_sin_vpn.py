@@ -81,7 +81,7 @@ def ejecutar_lan(ruta_juego, cancelacion, informar):
 
 
 def ejecutar_sala(ruta_juego, jugador, codigo, host=SERVIDOR, puerto=PUERTO, *,
-                  informar, cancelado=lambda: False, perfil=None):
+                  informar, cancelado=lambda: False, perfil=None, al_preparar=None):
     try:
         from transporte_directo import transportar, transportar_grupo
     except ModuleNotFoundError as error:
@@ -116,6 +116,8 @@ def ejecutar_sala(ruta_juego, jugador, codigo, host=SERVIDOR, puerto=PUERTO, *,
             puestos = [p for p in "ABCD"[:int(codigo[0])] if p != puesto]
             proxies = {rival: abrir_proxy(stack, PUERTOS_JUEGO[rival]) for rival in puestos}
             preparar_config(stack, carpeta, puesto, puestos)
+            if al_preparar is not None:
+                stack.callback(al_preparar(carpeta.parent))
             asyncio.run(transportar_grupo(red, rivales, proxies, PUERTOS_JUEGO[puesto], puesto,
                                          codigo.split("-", 1)[1], servidor=servidor, consulta=consulta, informar=informar,
                                          cancelado=cancelado, nombre=nombre))
@@ -123,8 +125,13 @@ def ejecutar_sala(ruta_juego, jugador, codigo, host=SERVIDOR, puerto=PUERTO, *,
         puesto_rival = "B" if jugador == "A" else "A"
         local, escucha_tcp = abrir_proxy(stack, PUERTOS_JUEGO[puesto_rival])
         preparar_config(stack, carpeta, jugador, [puesto_rival])
+        def coordinador_confirmado(texto):
+            informar("esperando", texto)
+            if al_preparar is not None:
+                stack.callback(al_preparar(carpeta.parent))
+
         rival = encontrar_rival(red, servidor, codigo, jugador, cancelado=cancelado,
-                                al_contactar=lambda texto: informar("esperando", texto),
+                                al_contactar=coordinador_confirmado,
                                 ip_local=ip_local)
         if rival is None or cancelado():
             return

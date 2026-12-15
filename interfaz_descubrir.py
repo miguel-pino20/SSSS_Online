@@ -15,6 +15,7 @@ from auxiliar_ssss import INSTALACION_LINUX, RUTA_GUARDADA, localizar_juego
 from instalacion_online import (
     activar_personajes, preparar_instalacion, respaldos_sala, restaurar_sala_al_abrir,
 )
+from inicio_juego import ErrorCierreJuego, LINUX, abrir_juego, instalaciones_linux
 from partida_base import destino_partida, instalar_partida
 from descubrimiento_sin_vpn import ejecutar_lan, ejecutar_sala
 from discord_cliente import (
@@ -55,6 +56,7 @@ class Ventana:
         self.eventos = SimpleQueue()
         self.comandos = Queue()
         self.cancelacion = Event()
+        self.aviso_juego = tk.StringVar()
         self.activa = False
         self.desconectando_discord = False
         self.vinculando = False
@@ -71,6 +73,9 @@ class Ventana:
         self.imagen_avatar = None
         self.intento_sesion = False
         preferencias = leer_preferencias()
+        self.lanzador = preferencias.get("lanzador", "")
+        if not isinstance(self.lanzador, str):
+            self.lanzador = ""
         es_lan = preferencias.get("modo") == "lan"
         self.modo = tk.StringVar(value="lan" if es_lan else "online")
         try:
@@ -158,7 +163,9 @@ class Ventana:
         self.copiar_discord = ttk.Button(
             encabezado, text="Copiar enlace de Discord", command=self.copiar_enlace_discord,
         )
-        ttk.Label(estado, textvariable=self.aviso, wraplength=505).pack(anchor="w", pady=(4, 0))
+        self.etiqueta_juego = ttk.Label(estado, textvariable=self.aviso_juego, wraplength=505)
+        self.etiqueta_aviso = ttk.Label(estado, textvariable=self.aviso, wraplength=505)
+        self.etiqueta_aviso.pack(anchor="w", pady=(4, 0))
         ttk.Label(estado, textvariable=self.rutas_conexion, style="Detalle.TLabel",
                   wraplength=505).pack(anchor="w", pady=(5, 0))
         ttk.Label(estado, textvariable=self.ping_jugadores, style="Detalle.TLabel",
@@ -269,28 +276,60 @@ class Ventana:
         self.boton_restaurar = ttk.Button(vista, text="Restaurar configuración de sala",
                                          command=self.restaurar_sala)
         self.boton_restaurar.grid(row=5, column=0, sticky="w", pady=(8, 0))
+        if LINUX:
+            ttk.Label(vista, text="Wine o Proton").grid(row=6, column=0, sticky="w", pady=(12, 4))
+            fila = ttk.Frame(vista)
+            fila.grid(row=7, column=0, sticky="ew")
+            self.selector_lanzador = ttk.Combobox(fila, state="readonly")
+            self.selector_lanzador.pack(side="left", fill="x", expand=True)
+            self.selector_lanzador.bind("<<ComboboxSelected>>", self.seleccionar_lanzador)
+            self.boton_lanzador = ttk.Button(fila, text="Examinar…", command=self.buscar_lanzador)
+            self.boton_lanzador.pack(side="right", padx=(8, 0))
+            self.actualizar_lanzadores()
         self.mostrar_modo()
         return vista
+
+    def actualizar_lanzadores(self):
+        self.lanzadores = instalaciones_linux()
+        if not self.lanzador:
+            self.lanzador = next(iter(self.lanzadores.values()), "")
+        if self.lanzador and self.lanzador not in self.lanzadores.values():
+            etiqueta = f"Personalizado · {self.lanzador}"
+            self.lanzadores[etiqueta] = self.lanzador
+        self.selector_lanzador.configure(values=tuple(self.lanzadores))
+        self.selector_lanzador.set(next((nombre for nombre, ruta in self.lanzadores.items()
+                                          if ruta == self.lanzador), ""))
+
+    def seleccionar_lanzador(self, _):
+        self.lanzador = self.lanzadores[self.selector_lanzador.get()]
+        self.guardar_preferencias()
+
+    def buscar_lanzador(self):
+        ruta = filedialog.askopenfilename(parent=self.raiz, title="Selecciona el ejecutable wine o proton")
+        if ruta:
+            self.lanzador = ruta
+            self.actualizar_lanzadores()
+            self.guardar_preferencias()
 
     def vista_ayuda(self, padre):
         temas = {
             "Configurar el juego": (
                 "Cierra SSSS y pulsa Examinar. Selecciona la carpeta que contiene SSSS.exe.",
-                "Espera el mensaje «Configuración del juego lista» y vincula Discord.",
+                "Espera el mensaje «Configuración del juego lista» y vincula Discord. En Linux, elige Wine o Proton en Configuración.",
                 "Si quieres aplicar la partida base, usa el botón en Configuración con el juego cerrado.",
             ),
             "Crear una sala": (
                 "Con el juego cerrado, entra en Crear, elige la capacidad y pulsa Crear sala.",
                 "Comparte el código o deja marcada la opción para mostrar la sala en el listado.",
-                "Cuando aparezca «Enlace directo listo», abre SSSS y crea la partida en Batalla de jugador.",
+                "SSSS se abrirá automáticamente. Cuando aparezca «Enlace directo listo», crea la partida en Batalla de jugador.",
             ),
             "Unirse a una sala": (
                 "Con el juego cerrado, entra en Unirse. Selecciona una sala del listado o pega su código.",
                 "Pulsa Entrar a la sala o Unirse con código, según corresponda.",
-                "Espera «Enlace directo listo». Abre SSSS y busca la partida en Batalla de jugador.",
+                "SSSS se abrirá automáticamente. Cuando aparezca «Enlace directo listo», busca la partida en Batalla de jugador.",
             ),
             "Recuperar una configuración bloqueada": (
-                "Cierra SSSS. Si el auxiliar tiene una sesión activa, pulsa Finalizar sesión.",
+                "Si el auxiliar tiene una sesión activa, pulsa Finalizar sesión para cerrar SSSS.",
                 "Cierra las otras instancias de SSSS Online y vuelve a abrir el auxiliar para que intente recuperar la configuración.",
                 "Si sigue bloqueada, ve a Configuración, pulsa Restaurar configuración de sala y confirma. Espera «Configuración del juego lista».",
             ),
@@ -414,7 +453,7 @@ class Ventana:
         archivo = preferencias_locales()
         try:
             archivo.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            archivo.write_text(json.dumps({"modo": self.modo.get()}), encoding="utf-8")
+            archivo.write_text(json.dumps({"modo": self.modo.get(), "lanzador": self.lanzador}), encoding="utf-8")
         except OSError:
             self.detalle.set("No se pudo guardar la configuración para la próxima vez.")
 
@@ -675,11 +714,45 @@ class Ventana:
         self.controles()
         if jugador == "A":
             self.copiar.state(["!disabled"])
-        Thread(target=self.trabajar, args=(ruta, jugador, codigo)).start()
+        Thread(target=self.trabajar, args=(ruta, jugador, codigo, self.lanzador)).start()
 
-    def trabajar(self, ruta, jugador, codigo):
+    def mostrar_aviso_juego(self, texto):
+        self.aviso_juego.set(texto)
+        if texto:
+            self.etiqueta_juego.pack(anchor="w", pady=(4, 0), before=self.etiqueta_aviso)
+        else:
+            self.etiqueta_juego.pack_forget()
+
+    def trabajar(self, ruta, jugador, codigo, lanzador=""):
         def informar(estado, texto):
             self.eventos.put((estado, texto))
+
+        def iniciar_juego(carpeta):
+            detener = Event()
+            errores_cierre = []
+
+            def lanzar():
+                try:
+                    abrir_juego(carpeta / "SSSS.exe", lanzador, detener,
+                                lambda texto: informar("juego_arrancado", texto))
+                except ErrorCierreJuego as error:
+                    errores_cierre.append(error)
+                    informar("juego_arrancado", str(error))
+                except Exception as error:
+                    informar("juego_arrancado", f"No se pudo abrir SSSS. {error}")
+
+            def cerrar():
+                detener.set()
+                hilo.join()
+                if errores_cierre:
+                    raise errores_cierre[0]
+
+            if self.cancelacion.is_set():
+                return lambda: None
+            informar("abrir_juego", "")
+            hilo = Thread(target=lanzar)
+            hilo.start()
+            return cerrar
 
         error = ""
         try:
@@ -687,7 +760,8 @@ class Ventana:
                 ejecutar_lan(ruta, self.cancelacion, informar)
             else:
                 ejecutar_sala(ruta, jugador, codigo, informar=informar,
-                              cancelado=self.cancelacion.is_set, perfil=self.perfil)
+                              cancelado=self.cancelacion.is_set, perfil=self.perfil,
+                              al_preparar=iniciar_juego)
         except Exception as excepcion:
             error = str(excepcion) or type(excepcion).__name__
         finally:
@@ -706,6 +780,9 @@ class Ventana:
         puede_discord = not ocupada and (self.perfil is not None or (online and self.api))
         self.discord.state(["!disabled" if puede_discord else "disabled"])
         self.buscar.state(["disabled" if ocupada else "!disabled"])
+        if LINUX:
+            self.selector_lanzador.state(["disabled" if ocupada else "!disabled"])
+            self.boton_lanzador.state(["disabled" if ocupada else "!disabled"])
         for nombre in ("crear", "unirse"):
             self.pestanas[nombre].state(["!disabled" if online else "disabled"])
         for boton in self.radios_modo:
@@ -725,13 +802,15 @@ class Ventana:
                             else "disabled"])
 
     def cancelar(self):
+        self.mostrar_aviso_juego("")
         if self.sala_invitada:
             self.comandos.put(("retirar", self.sala_invitada))
             self.sala_invitada = None
         self.cancelacion.set()
         self.detener.state(["disabled"])
         self.estado.set("Finalizando sesión…")
-        self.aviso.set("Restaurando la configuración de SSSS.")
+        self.aviso.set("Cerrando el juego y restaurando la configuración de SSSS."
+                       if self.codigo_activo else "Restaurando la configuración de SSSS.")
 
     def cerrar(self):
         if self.cerrando:
@@ -831,7 +910,11 @@ class Ventana:
                 self.codigo.set(codigo)
                 self.iniciar("B", sala_directorio=identificador)
                 self.controles()
+            elif evento == "juego_arrancado":
+                if not self.cancelacion.is_set():
+                    self.mostrar_aviso_juego(texto)
             elif evento == "fin":
+                self.mostrar_aviso_juego("")
                 self.activa = False
                 if self.sala_invitada and "-" in self.codigo_activo:
                     self.comandos.put(("retirar", self.sala_invitada))
@@ -858,7 +941,9 @@ class Ventana:
                     self.mostrar_vista("crear")
                     self.aviso.set("Ahora eres anfitrión. Cierra SSSS y pulsa Reabrir sala.")
             elif not self.cancelacion.is_set():
-                if evento == "detalle":
+                if evento == "abrir_juego":
+                    self.mostrar_aviso_juego("Abriendo el juego...")
+                elif evento == "detalle":
                     self.detalle.set(texto)
                 elif evento == "ping":
                     self.ping_jugadores.set(texto)
@@ -883,8 +968,8 @@ class Ventana:
                     if evento == "listo":
                         if self.sala_invitada:
                             self.comandos.put(("confirmar", self.sala_invitada))
-                        texto = ("Abre SSSS. El anfitrión crea la sala dentro del juego y el invitado "
-                                 "la busca. Cierra el juego antes de finalizar la sesión.")
+                        texto = ("El anfitrión crea la sala dentro del juego y el invitado "
+                                 "la busca. Al finalizar la sesión, SSSS se cerrará automáticamente.")
                     self.aviso.set(texto)
         self.raiz.after(75, self.leer_eventos)
 
