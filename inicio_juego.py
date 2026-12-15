@@ -132,6 +132,29 @@ def ventana_windows(pid, cerrar=False):
     return encontrada
 
 
+def pertenece_al_lanzador(pid, lanzador):
+    # Proton puede crear otra sesión sin dejar de ser descendiente del lanzador.
+    while pid > 1:
+        if pid == lanzador:
+            return True
+        try:
+            if os.getpgid(pid) == lanzador:
+                return True
+            estado = Path(f"/proc/{pid}/status").read_text(errors="replace")
+            padre = next(int(linea.split()[1]) for linea in estado.splitlines()
+                         if linea.startswith("PPid:"))
+        except (OSError, ValueError, StopIteration):
+            return False
+        pid = padre
+    return False
+
+
+def es_proceso_ssss(pid):
+    with suppress(OSError, UnicodeError):
+        return Path(f"/proc/{pid}/comm").read_text().strip().casefold() == "ssss.exe"
+    return False
+
+
 def ventana_linux(wmctrl, entorno, grupo=None):
     salida = subprocess.run((wmctrl, "-lpx"), env=entorno, capture_output=True, text=True,
                             errors="replace", timeout=3)
@@ -142,21 +165,13 @@ def ventana_linux(wmctrl, entorno, grupo=None):
         if len(campos) < 5 or campos[1] == "-1":
             continue
         pid = int(campos[2]) if campos[2].isdigit() else 0
-        if grupo is not None:
-            try:
-                if not pid or os.getpgid(pid) != grupo:
-                    continue
-            except ProcessLookupError:
-                continue
+        if grupo is not None and not pertenece_al_lanzador(pid, grupo):
+            continue
         clase = campos[3].casefold()
         if clase.startswith("ssss.exe.") or clase.endswith(".ssss.exe"):
             return campos[0]
-        if pid:
-            try:
-                if Path(f"/proc/{campos[2]}/comm").read_text().strip().casefold() == "ssss.exe":
-                    return campos[0]
-            except (OSError, UnicodeError):
-                continue
+        if pid and es_proceso_ssss(pid):
+            return campos[0]
     return None
 
 
@@ -186,6 +201,13 @@ def cerrar_juego(proceso, wmctrl, entorno):
                 limite = time.monotonic() + 5
                 while time.monotonic() < limite and ventana_linux(wmctrl, entorno, grupo):
                     time.sleep(0.2)
+
+        # El juego de Proton puede seguir vivo en su propio grupo de procesos.
+        for archivo in Path("/proc").glob("[0-9]*/comm"):
+            pid = int(archivo.parent.name)
+            if es_proceso_ssss(pid) and pertenece_al_lanzador(pid, grupo):
+                with suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGTERM)
 
         with suppress(ProcessLookupError):
             os.killpg(grupo, signal.SIGTERM)
