@@ -154,6 +154,10 @@ class Ventana:
         ttk.Label(encabezado, textvariable=self.estado, style="Estado.TLabel").pack(side="left")
         self.detener = ttk.Button(encabezado, text="Finalizar sesión", command=self.cancelar)
         self.detener.pack(side="right")
+        self.enlace_discord = None
+        self.copiar_discord = ttk.Button(
+            encabezado, text="Copiar enlace de Discord", command=self.copiar_enlace_discord,
+        )
         ttk.Label(estado, textvariable=self.aviso, wraplength=505).pack(anchor="w", pady=(4, 0))
         ttk.Label(estado, textvariable=self.rutas_conexion, style="Detalle.TLabel",
                   wraplength=505).pack(anchor="w", pady=(5, 0))
@@ -525,13 +529,22 @@ class Ventana:
         self.controles()
         Thread(target=self.autorizar, args=(automatico,)).start()
 
+    def copiar_enlace_discord(self):
+        if self.enlace_discord:
+            self.raiz.clipboard_clear()
+            self.raiz.clipboard_append(self.enlace_discord)
+            self.aviso.set("Enlace copiado. Pégalo en tu navegador para autorizar Discord.")
+
     def autorizar(self, automatico):
         aviso = ""
         try:
             resultado = recuperar_sesion(self.api)
             if resultado is None and not automatico and not self.cancelacion.is_set():
                 resultado = vincular_discord(
-                    self.api, self.cancelacion, lambda texto: self.eventos.put(("discord_aviso", texto)))
+                    self.api, self.cancelacion,
+                    lambda texto: self.eventos.put(("discord_aviso", texto)),
+                    lambda url: self.eventos.put(("discord_enlace", url)),
+                )
                 if resultado is not None:
                     try:
                         guardar_sesion(self.api, resultado[1])
@@ -784,7 +797,13 @@ class Ventana:
                 self.aviso.set(texto)
             elif evento == "discord_aviso":
                 self.aviso.set(texto)
+            elif evento == "discord_enlace":
+                if not self.cerrando and not self.cancelacion.is_set():
+                    self.enlace_discord = texto
+                    self.copiar_discord.pack(side="right", padx=6)
             elif evento in ("discord_error", "discord_perfil"):
+                self.enlace_discord = None
+                self.copiar_discord.pack_forget()
                 self.vinculando = False
                 if self.cerrando:
                     self.raiz.destroy()

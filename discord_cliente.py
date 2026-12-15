@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from queue import Empty
 import re
+import subprocess
+import sys
 import tempfile
 import time
 import webbrowser
@@ -93,16 +95,38 @@ def llamar_api(api, ruta, token=None, datos=None):
         raise OSError("No se pudo conectar con la API de Jellymangel.") from error
 
 
-def vincular_discord(api, cancelacion, informar):
+def abrir_navegador(url):
+    if not (sys.platform.startswith("linux") and getattr(sys, "frozen", False)):
+        return webbrowser.open(url)
+
+    entorno = os.environ.copy()
+    original = entorno.get("LD_LIBRARY_PATH_ORIG")
+    if original is None:
+        entorno.pop("LD_LIBRARY_PATH", None)
+    else:
+        entorno["LD_LIBRARY_PATH"] = original
+    try:
+        resultado = subprocess.run(
+            ["xdg-open", url], env=entorno, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=10, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return resultado.returncode == 0
+
+
+def vincular_discord(api, cancelacion, informar, mostrar_enlace):
     inicio = llamar_api(api, "/v1/discord/iniciar")
     enlace = urlsplit(inicio["url"])
     if (enlace.scheme, enlace.netloc, enlace.path) != ("https", "discord.com", "/oauth2/authorize"):
         raise ValueError("Jellymangel devolvió un enlace de Discord inválido.")
     if cancelacion.is_set():
         return None
-    if not webbrowser.open(inicio["url"]):
-        raise OSError("No fue posible abrir el navegador para vincular Discord.")
-    informar("Autoriza el acceso en Discord y vuelve a esta ventana.")
+    mostrar_enlace(inicio["url"])
+    if abrir_navegador(inicio["url"]):
+        informar("Autoriza el acceso en Discord. Si el navegador no aparece, copia el enlace.")
+    else:
+        informar("Copia el enlace y ábrelo en tu navegador para autorizar Discord.")
     limite = time.monotonic() + 300
     while time.monotonic() < limite and not cancelacion.wait(2):
         respuesta = llamar_api(api, "/v1/discord/estado", inicio["token"])
