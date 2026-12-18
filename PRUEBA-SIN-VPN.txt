@@ -1,11 +1,9 @@
 PRUEBA DE DESCUBRIMIENTO SIN VPN
 
-Instalen Python 3.10 o posterior y las dependencias del auxiliar.
-Linux:
-  python3 -m venv .venv-descubrir
-  source .venv-descubrir/bin/activate
-  python3 -m pip install -r requirements-descubrir.txt
-Windows: py -3 -m pip install -r requirements-descubrir.txt
+Instalen Python 3.10 o posterior con venv y pip. Al abrir Descubrir, los
+scripts de Linux y Windows crean .venv-descubrir si hace falta e instalan
+las dependencias del proyecto. Se necesita Internet para descargar paquetes
+nuevos. Tras actualizar con git pull, vuelvan a abrir el mismo script.
 
 INTERFAZ GRÁFICA
 
@@ -70,3 +68,8 @@ POR TERMINAL
 
 Jellymangel solo comparte las direcciones. El UDP y los flujos TCP
 de SSSS viajan directamente entre ambas PCs por el mismo enlace UDP.
+
+El transporte P2P v3 requiere que todos usen la versión nueva del auxiliar.
+El tráfico UDP del juego conserva su envío directo. El puente TCP usa
+bloques cifrados, numerados y con acuse de recibo sobre el mismo puerto.
+Si no se establece el enlace, comprueben que todos actualizaron el auxiliar.

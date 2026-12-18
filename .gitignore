@@ -2,3 +2,5 @@
 .agents
 .aws
 .codex
+
+.venv-descubrir/

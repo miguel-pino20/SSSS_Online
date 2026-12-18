@@ -85,7 +85,7 @@ def ejecutar_sala(ruta_juego, jugador, codigo, host=SERVIDOR, puerto=PUERTO, *,
     try:
         from transporte_directo import transportar, transportar_grupo
     except ModuleNotFoundError as error:
-        if error.name not in {"aioquic", "cryptography"}:
+        if error.name != "cryptography":
             raise
         raise OSError("Instala las dependencias de Descubrir con "
                       "python -m pip install -r requirements-descubrir.txt.") from error

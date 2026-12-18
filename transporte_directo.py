@@ -2,136 +2,167 @@
 
 import asyncio
 from contextlib import AsyncExitStack, suppress
-from datetime import datetime, timedelta, timezone
 import hmac
-import socket
-import ssl
 from struct import Struct
 
-from aioquic.asyncio import QuicConnectionProtocol
-from aioquic.asyncio.server import QuicServer
-from aioquic.quic import events
-from aioquic.quic.configuration import QuicConfiguration
-from aioquic.quic.connection import QuicConnection
-from cryptography import x509
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from prueba_udp_directa import RutaRival, leer_miembros
 
-PREFIJO = b"SSSS-DIRECTO2"
+PREFIJO = b"SSSS-DIRECTO3"
 SILENCIO_MAXIMO = 30
-TAM_BLOQUE = 16 * 1024
-VENTANA = 16
-CABECERA = Struct("!H")
-FIN = 0
-ACUSE = 65535
 MAX_CONEXIONES = 16
 ESPERA_RUTA_LOCAL = 1.25
+TAM_BLOQUE = 1024
+VENTANA = 16
+TRAMA = Struct("!cII")  # operación, conexión, número de bloque
 
 
-def configuracion_quic(cliente):
-    config = QuicConfiguration(is_client=cliente, alpn_protocols=["ssss-directo/2"],
-                               idle_timeout=SILENCIO_MAXIMO)
-    if cliente:
-        # El canal de datagramas autentica los paquetes QUIC con el código de sala.
-        config.verify_mode = ssl.CERT_NONE
-    else:
-        llave = ec.generate_private_key(ec.SECP256R1())
-        nombre = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "SSSS directo")])
-        ahora = datetime.now(timezone.utc)
-        config.private_key = llave
-        config.certificate = (x509.CertificateBuilder()
-                              .subject_name(nombre).issuer_name(nombre)
-                              .public_key(llave.public_key())
-                              .serial_number(x509.random_serial_number())
-                              .not_valid_before(ahora - timedelta(minutes=5))
-                              .not_valid_after(ahora + timedelta(days=1))
-                              .sign(llave, hashes.SHA256()))
-    return config
+class Flujo:
+    """Puente TCP bidireccional con ventana acotada y acuses acumulativos."""
 
-
-async def enlazar_tcp(lector_tcp, escritor_tcp, lector_quic, escritor_quic):
-    """Envía bloques acotados y conserva el cierre independiente de cada sentido."""
-    creditos = asyncio.BoundedSemaphore(VENTANA)
-    fin_remoto = asyncio.Event()
-    pendientes = 0
-
-    async def enviar():
-        nonlocal pendientes
-        while True:
-            await creditos.acquire()
-            datos = await lector_tcp.read(TAM_BLOQUE)
-            if not datos:
-                escritor_quic.write(CABECERA.pack(FIN))
-                await fin_remoto.wait()
-                # El FIN de QUIC se envía después de todos los acuses al rival.
-                escritor_quic.write_eof()
-                return
-            pendientes += 1
-            escritor_quic.write(CABECERA.pack(len(datos)) + datos)
-
-    async def recibir():
-        nonlocal pendientes
-        while True:
-            try:
-                cabecera = await lector_quic.readexactly(CABECERA.size)
-            except asyncio.IncompleteReadError as error:
-                if error.partial or not fin_remoto.is_set() or pendientes:
-                    raise ConnectionError("El flujo TCP se cerró antes de completar el envío.") from error
-                return
-            tam, = CABECERA.unpack(cabecera)
-            if tam == ACUSE and pendientes:
-                pendientes -= 1
-                creditos.release()
-            elif tam == FIN and not fin_remoto.is_set():
-                escritor_tcp.write_eof()
-                fin_remoto.set()
-            elif 0 < tam <= TAM_BLOQUE and not fin_remoto.is_set():
-                escritor_tcp.write(await lector_quic.readexactly(tam))
-                await escritor_tcp.drain()
-                escritor_quic.write(CABECERA.pack(ACUSE))
-            else:
-                raise ConnectionError("El rival envió una trama TCP inválida.")
-
-    tareas = [asyncio.create_task(enviar()), asyncio.create_task(recibir())]
-    try:
-        await asyncio.gather(*tareas)
-    finally:
-        for tarea in tareas:
-            tarea.cancel()
-        await asyncio.gather(*tareas, return_exceptions=True)
-
-
-class QuicSala(QuicConnectionProtocol):
-    def __init__(self, quic, sala, stream_handler=None):
-        super().__init__(quic, stream_handler=stream_handler)
+    def __init__(self, sala, numero):
         self.sala = sala
+        self.numero = numero
+        self.pendientes = {}
+        self.recibidos = {}
+        self.siguiente = self.esperado = 0
+        self.credito = asyncio.Event()
+        self.datos = asyncio.Event()
+        self.fallo = False
+        self.cambio = asyncio.Event()
+        self.credito.set()
 
-    def quic_event_received(self, evento):
-        super().quic_event_received(evento)
-        if isinstance(evento, events.HandshakeCompleted):
-            self.sala.quic = self
-            self.sala.listo.set()
-            self.sala.informar("listo", "Enlace directo listo. Abre SSSS para probar UDP y TCP.")
-            self.sala.informar("rutas", self.sala.resumen_ruta())
-        elif isinstance(evento, events.PingAcknowledged) and evento.uid == self.sala.sonda_ping:
-            self.sala.ping_ms = (self.sala.bucle.time() - self.sala.envio_ping) * 1000
-            self.sala.medicion_ping = self.sala.bucle.time()
-        elif isinstance(evento, events.ConnectionTerminated) and self.sala.quic is self:
-            self.sala.terminado.set()
-        elif isinstance(evento, events.StreamReset):
-            lector = self._stream_readers.get(evento.stream_id)
-            if lector is not None:
-                lector.set_exception(ConnectionResetError("El rival cerró el flujo TCP."))
+    def emitir(self, op, secuencia, datos=b""):
+        self.sala.proteger(TRAMA.pack(op, self.numero, secuencia) + datos)
 
-    def abortar_flujo(self, escritor):
-        identificador = escritor.get_extra_info("stream_id")
-        with suppress(ValueError, AssertionError):
-            self._quic.reset_stream(identificador, error_code=1)
-        with suppress(ValueError, AssertionError):
-            self._quic.stop_stream(identificador, error_code=1)
-        self.transmit()
+    def recibir(self, op, secuencia, datos):
+        if op == b"X":
+            self.fallo = True
+            self.cambio.set()
+        elif op == b"A":
+            if secuencia <= self.siguiente:
+                for n in list(self.pendientes):
+                    if n < secuencia:
+                        del self.pendientes[n]
+                        self.cambio.set()
+                if len(self.pendientes) < VENTANA:
+                    self.credito.set()
+        elif op in (b"O", b"B", b"F"):
+            if secuencia < self.esperado:
+                self.emitir(b"A", self.esperado)
+            elif secuencia < self.esperado + VENTANA:
+                self.recibidos.setdefault(secuencia, (op, datos))
+                self.datos.set()
+
+    def poner(self, op, datos=b""):
+        ahora = self.sala.bucle.time()
+        self.pendientes[self.siguiente] = (op, datos, ahora)
+        self.cambio.set()
+        self.emitir(op, self.siguiente, datos)
+        self.siguiente += 1
+        if len(self.pendientes) >= VENTANA:
+            self.credito.clear()
+
+    async def enviar(self, lector):
+        while True:
+            await self.credito.wait()
+            bloque = await lector.read(TAM_BLOQUE)
+            if not bloque:
+                self.poner(b"F")
+                break
+            self.poner(b"B", bloque)
+        while self.pendientes:
+            self.credito.clear()
+            await self.credito.wait()
+
+    async def entregar(self, escritor):
+        while True:
+            while self.esperado not in self.recibidos:
+                self.datos.clear()
+                await self.datos.wait()
+            op, bloque = self.recibidos[self.esperado]
+            if op == b"B":
+                escritor.write(bloque)
+                await escritor.drain()
+            elif op == b"F":
+                escritor.write_eof()
+            elif self.esperado != 0:
+                raise ConnectionError("Apertura TCP fuera de orden.")
+            del self.recibidos[self.esperado]
+            self.esperado += 1
+            self.emitir(b"A", self.esperado)
+            if op == b"F":
+                return
+
+    async def vigilar(self):
+        # Repetir solo el primer hueco. Los bloques posteriores pueden estar en cola.
+        ultimo = None
+        intentos = 0
+        while not self.fallo:
+            self.cambio.clear()
+            espera = None
+            if self.pendientes:
+                n = next(iter(self.pendientes))
+                op, datos, inicio = self.pendientes[n]
+                if n != ultimo:
+                    ultimo, intentos, enviado = n, 0, inicio
+                ahora = self.sala.bucle.time()
+                if ahora - inicio > SILENCIO_MAXIMO:
+                    raise TimeoutError("Sin acuse TCP del rival.")
+                base = max(.15, (self.sala.ping_ms or 100) * .002)
+                if ahora - enviado >= min(2, base * 2 ** min(intentos, 4)):
+                    self.emitir(op, n, datos)
+                    enviado = ahora
+                    intentos += 1
+                espera = max(.01, enviado + min(2, base * 2 ** min(intentos, 4)) - ahora)
+            try:
+                await asyncio.wait_for(self.cambio.wait(), espera)
+            except asyncio.TimeoutError:
+                pass
+        raise ConnectionResetError("El rival cerró el flujo.")
+
+    async def ejecutar(self, lector, escritor):
+        tareas = []
+        try:
+            if lector is None:
+                lector, escritor = await asyncio.wait_for(asyncio.open_connection(*self.sala.juego), 5)
+            else:
+                self.poner(b"O")
+                self.credito.clear()  # No enviar datos hasta que se abra el TCP remoto.
+            self.sala.tcp += 1
+            if self.sala.tcp == 1:
+                self.sala.informar("detalle", "Primera conexión TCP de SSSS en reenvío directo.")
+            tareas = [asyncio.create_task(c) for c in
+                      (self.enviar(lector), self.entregar(escritor), self.vigilar())]
+            puente = asyncio.gather(*tareas[:2])
+            try:
+                terminadas, _ = await asyncio.wait((puente, tareas[2]), return_when=asyncio.FIRST_COMPLETED)
+                for tarea in terminadas:
+                    tarea.result()
+            finally:
+                puente.cancel()
+                await asyncio.gather(puente, return_exceptions=True)
+            self.sala.cerrados[self.numero] = self.esperado
+        except (OSError, asyncio.TimeoutError) as error:
+            self.sala.informar("detalle", f"Conexión TCP de SSSS cerrada: {error}")
+            self.sala.cerrados[self.numero] = 0
+            if not self.fallo:
+                self.emitir(b"X", 0)
+        finally:
+            self.sala.canales.pop(self.numero, None)
+            for tarea in tareas:
+                tarea.cancel()
+            if escritor is not None:
+                escritor.close()
+            await asyncio.gather(*tareas, return_exceptions=True)
+            if escritor is not None:
+                with suppress(OSError):
+                    await escritor.wait_closed()
 
 
 class RedSala(asyncio.DatagramProtocol):
@@ -151,13 +182,16 @@ class RedSala(asyncio.DatagramProtocol):
         self.nombre = nombre[:40]
         self.nombre_rival = ""
         self.cliente = jugador < puesto_rival
-        self.config = configuracion_quic(self.cliente)
+        self.privada = X25519PrivateKey.generate()
+        self.publica = self.privada.public_key().public_bytes_raw()
+        self.remota = None
+        self.contador = 0
+        self.proximo = 1 if self.cliente else 2
+        self.canales = {}
+        self.cerrados = {}
         self.bucle = asyncio.get_running_loop()
         self.ultimo = self.bucle.time()
-        self.sonda = asyncio.Event()
         self.listo = asyncio.Event()
-        self.terminado = asyncio.Event()
-        self.quic = None
         self.red = None
         self.udp_local = None
         self.sonda_ping = 0
@@ -168,17 +202,6 @@ class RedSala(asyncio.DatagramProtocol):
 
     def connection_made(self, transporte):
         self.red = transporte
-        if self.cliente:
-            self.extremo = QuicSala(QuicConnection(configuration=self.config), self,
-                                    self.flujo_remoto)
-        else:
-            self.extremo = QuicServer(configuration=self.config,
-                                      create_protocol=self.crear_protocolo,
-                                      stream_handler=self.flujo_remoto)
-        self.extremo.connection_made(TransporteQuic(self))
-
-    def crear_protocolo(self, quic, stream_handler=None):
-        return QuicSala(quic, self, stream_handler)
 
     def resumen_ruta(self):
         medio = "Wi-Fi / LAN" if self.rutas and self.rival == self.rutas.local else "Internet"
@@ -241,16 +264,10 @@ class RedSala(asyncio.DatagramProtocol):
             nombre = carga[1:].decode("utf-8", errors="replace").strip()
             if nombre.isprintable() and len(nombre) <= 40:
                 self.nombre_rival = nombre
-        elif carga == b"H":
-            self.ultimo = self.bucle.time()
-            if not self.sonda.is_set():
-                self.sonda.set()
-                self.enviar(b"H")
-                if self.cliente:
-                    self.extremo.connect(self.rival)
-        elif carga.startswith(b"Q") and (not self.cliente or self.sonda.is_set()):
-            self.ultimo = self.bucle.time()
-            self.extremo.datagram_received(carga[1:], direccion)
+        elif carga.startswith(b"H") and len(carga) == 33:
+            self.negociar(carga[1:])
+        elif carga.startswith(b"T"):
+            self.procesar(carga[1:])
         elif carga.startswith(b"D") and self.listo.is_set():
             self.ultimo = self.bucle.time()
             self.udp_local.sendto(carga[1:], self.juego)
@@ -265,51 +282,78 @@ class RedSala(asyncio.DatagramProtocol):
         else:
             self.descartados += 1
 
-    def flujo_remoto(self, lector, escritor):
-        self.iniciar_flujo(None, None, lector, escritor)
+    def negociar(self, publica):
+        if self.remota is not None:
+            return
+        try:
+            secreto = self.privada.exchange(X25519PublicKey.from_public_bytes(publica))
+        except ValueError:
+            return
+        self.remota = publica
+
+        # Claves independientes para cada sentido y cada pareja de jugadores.
+        def canal(origen, destino):
+            clave = HKDF(algorithm=hashes.SHA256(), length=32, salt=self.clave,
+                         info=origen + destino).derive(secreto)
+            return ChaCha20Poly1305(clave)
+
+        self.salida = canal(self.cabecera, self.cabecera_rival)
+        self.entrada = canal(self.cabecera_rival, self.cabecera)
+        self.enviar(b"H", self.publica)
+        self.proteger(b"P" + bytes(8))
+
+    def proteger(self, datos):
+        self.contador += 1
+        nonce = self.contador.to_bytes(12, "big")
+        self.enviar(b"T", nonce + self.salida.encrypt(nonce, datos, self.cabecera))
+
+    def procesar(self, paquete):
+        if self.remota is None or not 29 <= len(paquete) <= 28 + TRAMA.size + TAM_BLOQUE:
+            return
+        try:
+            datos = self.entrada.decrypt(paquete[:12], paquete[12:], self.cabecera_rival)
+        except InvalidTag:
+            return
+        self.ultimo = self.bucle.time()
+        if not self.listo.is_set():
+            self.listo.set()
+            self.informar("listo", "Enlace directo listo. Abre SSSS para probar UDP y TCP.")
+            self.informar("rutas", self.resumen_ruta())
+        if datos[:1] == b"P" and len(datos) == 9:
+            self.proteger(b"E" + datos[1:])
+        elif datos[:1] == b"E" and len(datos) == 9:
+            if self.sonda_ping and int.from_bytes(datos[1:], "big") == self.sonda_ping:
+                self.ping_ms = (self.ultimo - self.envio_ping) * 1000
+                self.medicion_ping = self.ultimo
+        elif len(datos) >= TRAMA.size:
+            op, numero, secuencia = TRAMA.unpack_from(datos)
+            if numero in self.cerrados:
+                fin = self.cerrados[numero]
+                if op in (b"O", b"B", b"F"):
+                    self.proteger(TRAMA.pack(b"A" if fin else b"X", numero, fin))
+                return
+            if numero not in self.canales:
+                if op != b"O" or secuencia or numero % 2 == self.proximo % 2:
+                    return
+                if len(self.canales) >= MAX_CONEXIONES:
+                    self.proteger(TRAMA.pack(b"X", numero, 0))
+                    return
+                self.abrir(numero, None, None)
+            self.canales[numero].recibir(op, secuencia, datos[TRAMA.size:])
 
     def conexion_local(self, lector, escritor):
-        self.iniciar_flujo(lector, escritor, None, None)
-
-    def iniciar_flujo(self, lector_tcp, escritor_tcp, lector_quic, escritor_quic):
-        if not self.listo.is_set() or len(self.flujos) >= MAX_CONEXIONES:
-            if escritor_tcp is not None:
-                escritor_tcp.close()
-            if escritor_quic is not None:
-                escritor_quic.close()
+        if not self.listo.is_set() or len(self.canales) >= MAX_CONEXIONES:
+            escritor.close()
             return
-        tarea = asyncio.create_task(self.reenviar_tcp(lector_tcp, escritor_tcp,
-                                                      lector_quic, escritor_quic))
+        numero = self.proximo
+        self.proximo += 2
+        self.abrir(numero, lector, escritor)
+
+    def abrir(self, numero, lector, escritor):
+        flujo = self.canales[numero] = Flujo(self, numero)
+        tarea = asyncio.create_task(flujo.ejecutar(lector, escritor))
         self.flujos.add(tarea)
         tarea.add_done_callback(self.flujos.discard)
-
-    async def reenviar_tcp(self, lector_tcp, escritor_tcp, lector_quic, escritor_quic):
-        abortar = True
-        try:
-            if escritor_quic is None:
-                lector_quic, escritor_quic = await self.quic.create_stream()
-                # Reserva el flujo ahora, incluso si el juego espera una respuesta primero.
-                escritor_quic.write(b"\x01")
-            else:
-                inicio = await asyncio.wait_for(lector_quic.readexactly(1), timeout=5)
-                if inicio != b"\x01":
-                    raise ConnectionError("Apertura TCP inválida.")
-                lector_tcp, escritor_tcp = await asyncio.wait_for(
-                    asyncio.open_connection(*self.juego), timeout=5)
-            self.tcp += 1
-            if self.tcp == 1:
-                self.informar("detalle", "Primera conexión TCP de SSSS en reenvío directo.")
-            await enlazar_tcp(lector_tcp, escritor_tcp, lector_quic, escritor_quic)
-            abortar = False
-        except (OSError, EOFError, asyncio.TimeoutError) as error:
-            self.informar("detalle", f"Conexión TCP de SSSS cerrada: {error}")
-        finally:
-            if abortar and escritor_quic is not None:
-                self.quic.abortar_flujo(escritor_quic)
-            if escritor_tcp is not None:
-                escritor_tcp.close()
-                with suppress(OSError):
-                    await escritor_tcp.wait_closed()
 
     async def mantener(self, cancelado):
         inicio = self.bucle.time()
@@ -320,18 +364,17 @@ class RedSala(asyncio.DatagramProtocol):
             if ahora - self.ultimo >= SILENCIO_MAXIMO:
                 raise OSError("El rival dejó de responder por UDP directo.")
             if not self.listo.is_set() and ahora - inicio >= SILENCIO_MAXIMO:
-                raise OSError("No se completó QUIC. Usen la misma versión de Descubrir.")
-            if self.terminado.is_set():
-                raise OSError("Se cerró el enlace QUIC directo.")
+                raise OSError("No se completó el enlace P2P. Usen la misma versión de Descubrir.")
             if self.rival is None:
                 self.sondear_rutas(ahora)
-            else:
-                self.enviar(b"H")
+            elif not self.listo.is_set():
+                self.enviar(b"H", self.publica)
+                if self.remota is not None:
+                    self.proteger(b"P" + bytes(8))
             if ahora >= proximo_ping and self.listo.is_set():
                 self.sonda_ping += 1
                 self.envio_ping = ahora
-                self.quic._quic.send_ping(self.sonda_ping)
-                self.quic.transmit()
+                self.proteger(b"P" + self.sonda_ping.to_bytes(8, "big"))
                 if self.nombre:
                     self.enviar(b"N", self.nombre.encode("utf-8"))
                 self.informar("ping", "Ping · " + self.resumen_ping())
@@ -349,19 +392,6 @@ class RedSala(asyncio.DatagramProtocol):
         for tarea in activos:
             tarea.cancel()
         await asyncio.gather(*activos, return_exceptions=True)
-        if not self.cliente or self.sonda.is_set():
-            self.extremo.close()
-
-
-class TransporteQuic:
-    def __init__(self, sala):
-        self.sala = sala
-
-    def sendto(self, datos, direccion):
-        self.sala.enviar(b"Q", datos)
-
-    def close(self):
-        pass
 
 
 class UDPJuego(asyncio.DatagramProtocol):
