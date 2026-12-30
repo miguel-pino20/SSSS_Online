@@ -1,0 +1,27 @@
+0.00s Modo guerra. Juega una pelea local. Al volver al menú pulsa Ctrl+C en la terminal.
+29.16s SOLICITUD canal=27 banco=BBA/BBA_SRU_RSH retorno=5fdfbc
+29.18s SOLICITUD canal=29 banco=BBA__VC/BBA_SRU_RSH_VC retorno=5fdfbc
+29.31s SOLICITUD canal=28 banco=BBA/BBA_SYN_NVC retorno=5fdfbc
+29.33s SOLICITUD canal=30 banco=BBA__VC/BBA_SYN_NVC_VC retorno=5fdfbc
+29.91s SOLICITUD canal=15 banco=STAGE/AMB_00 retorno=5fdfbc
+29.93s SOLICITUD canal=3 banco=BT_NAR_SYSTEM_VC retorno=5fdfbc
+29.95s SOLICITUD canal=10 banco=BT_RUS_SE retorno=5fdfbc
+29.98s SOLICITUD canal=14 banco=BBA/bba_com retorno=603c75
+30.00s SOLICITUD canal=6 banco=BT_SRU_SE retorno=5fdfbc
+30.02s SOLICITUD canal=8 banco=BT_SYN_SE retorno=5fdfbc
+30.05s SOLICITUD canal=7 banco=BT_SRU_VC retorno=5fdfbc
+30.07s SOLICITUD canal=9 banco=BT_SYN_VC retorno=5fdfbc
+31.16s DECISION valor=2 permite_carga_inicial=1
+31.18s SOLICITUD canal=32 banco=AP_VC retorno=5fdfbc
+31.23s SOLICITUD canal=21 banco=ANNOUNCER_VC retorno=793200
+31.26s BANCO objeto=12608400 indicador=1
+34.85s POSIBLE_VOZ objeto=12608400 indicador=1 dato=0
+37.05s POSIBLE_VOZ objeto=12608400 indicador=1 dato=17
+39.20s POSIBLE_VOZ objeto=12608400 indicador=1 dato=150
+41.69s POSIBLE_VOZ objeto=12608400 indicador=1 dato=151
+45.12s POSIBLE_VOZ objeto=12608400 indicador=1 dato=153
+48.74s POSIBLE_VOZ objeto=12608400 indicador=1 dato=63
+53.49s POSIBLE_VOZ objeto=12608400 indicador=1 dato=99
+55.67s POSIBLE_VOZ objeto=12608400 indicador=1 dato=107
+59.70s POSIBLE_VOZ objeto=12608400 indicador=1 dato=63
+63.05s Fin del diagnóstico

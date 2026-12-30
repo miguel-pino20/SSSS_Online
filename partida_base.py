@@ -50,16 +50,28 @@ def destino_partida(carpeta):
     return carpeta_remote / NOMBRE
 
 
+# Bloque atribuido a escenarios por comparación de guardados (41 enteros).
+ESCENARIOS = slice(18332, 18496)
+# Entradas de tienda que la base deja disponibles (1) en vez de compradas (2).
+PENDIENTES = (19444, 19716, 19820, 20020, 20148, 20508, 20532, 20588, 20700, 20724)
+
+
+def completar_base(base):
+    resultado = bytearray(base)
+    for indice in PENDIENTES:
+        if resultado[indice] == 1:
+            resultado[indice] = 2
+    return bytes(resultado)
+
+
 def adaptar_tienda(anterior, base):
-    # Mismos intervalos y excepciones que adaptar_partida.ps1 del paquete.
     if len(anterior) != TAM:
         if anterior:
             raise ValueError("El tamaño de tu partida es desconocido. Se conservó el archivo.")
         return base
     resultado = bytearray(anterior)
     resultado[19332:25334] = base[19332:25334]
-    for indice in (19444, 19716, 19820, 20020, 20148, 20508, 20532, 20588, 20700, 20724):
-        resultado[indice] = anterior[indice]
+    resultado[ESCENARIOS] = base[ESCENARIOS]
     for inicio in (14476, 14936):
         resultado[inicio:inicio + 8] = base[inicio:inicio + 8]
     return bytes(resultado)
@@ -90,6 +102,8 @@ def instalar_si_falta(carpeta, online):
 
 def instalar_partida(destino, online, reemplazar, *, solo_monedas=False):
     datos, origen = obtener_partida(online)
+    if not solo_monedas:
+        datos = completar_base(datos)
     if solo_monedas and not destino.is_file():
         raise ValueError("Abre SSSS una vez para crear tu partida y ciérralo antes de aplicar las monedas.")
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -118,7 +132,7 @@ def instalar_partida(destino, online, reemplazar, *, solo_monedas=False):
             if anterior == datos:
                 if solo_monedas:
                     return "La partida ya tiene el saldo del paquete."
-                return "Las monedas y la tienda ya coinciden con la partida base."
+                return "La tienda y los desbloqueos ya coinciden con la partida base."
             temporal.write_bytes(datos)
             with tempfile.NamedTemporaryFile(dir=destino.parent, prefix=NOMBRE + ".",
                                              suffix=".respaldo", delete=False) as copia:

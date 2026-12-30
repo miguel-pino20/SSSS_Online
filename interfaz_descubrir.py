@@ -10,6 +10,9 @@ import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 from actualizador import VERSION
+from comentarista import reproducir
+from editor_voz import abrir_editor, abrir_catalogo
+from narracion import MODOS, narrar
 from tema_ssss import aplicar_tema
 from auxiliar_ssss import INSTALACION_LINUX, RUTA_GUARDADA, localizar_juego
 from instalacion_online import (
@@ -242,6 +245,64 @@ class Ventana:
                   wraplength=365).pack(side="left")
         return vista
 
+    def cambiar_narracion(self):
+        if self.parar_voz is not None:
+            self.parar_voz.set()
+            self.boton_auto.state(["disabled"])
+            return
+        ruta = self.ruta.get().strip()
+        if not ruta:
+            messagebox.showerror("Comentarista", "Selecciona la carpeta del juego.")
+            return
+        modo = self.modo_voz.get()
+        self.modo_voz.state(["disabled"])
+        detener = self.parar_voz = Event()
+        self.boton_auto.configure(text="Detener narración")
+        self.boton_voz.state(["disabled"])
+
+        def terminar(error):
+            self.parar_voz = None
+            self.modo_voz.state(["!disabled"])
+            self.boton_auto.configure(text="Activar narración")
+            self.boton_auto.state(["!disabled"])
+            self.boton_voz.state(["!disabled"])
+            self.estado_voz.set("Detenida")
+            if error:
+                messagebox.showerror("Comentarista", error, parent=self.raiz)
+
+        def ejecutar():
+            error = ""
+            try:
+                carpeta = localizar_juego(ruta, requiere_settings=False)
+                narrar(carpeta, detener, lambda t: self.raiz.after(0, self.estado_voz.set, t), modo)
+            except Exception as exc:
+                error = str(exc)
+            finally:
+                if not self.cerrando:
+                    self.raiz.after(0, terminar, error)
+
+        Thread(target=ejecutar, daemon=True).start()
+
+    def probar_comentarista(self):
+        ruta = self.ruta.get().strip()
+        if LINUX:
+            self.boton_auto.state(["disabled"])
+        self.boton_voz.configure(state="disabled", text="Reproduciendo…")
+
+        def escuchar():
+            try:
+                juego = localizar_juego(ruta, requiere_settings=False)
+                reproducir(juego, secrets.choice((2, 3, 4, 7, 83)))
+            except Exception as error:
+                self.raiz.after(0, messagebox.showerror, "Comentarista", str(error))
+            finally:
+                if LINUX:
+                    self.raiz.after(0, self.boton_auto.state, ["!disabled"])
+                self.raiz.after(0, lambda: self.boton_voz.configure(
+                    state="normal", text="Probar comentarista"))
+
+        Thread(target=escuchar, daemon=True).start()
+
     def vista_configuracion(self, padre):
         vista = ttk.Frame(padre, padding=(0, 4))
         vista.columnconfigure(0, weight=1)
@@ -254,6 +315,22 @@ class Ventana:
                                     command=self.cambiar_modo)
             radio.pack(side="left", padx=(0, 18))
             self.radios_modo.append(radio)
+
+        self.parar_voz = None
+        self.estado_voz = tk.StringVar(value="Lee las barras de vida de SSSS (16:9)")
+        if LINUX:
+            audio = ttk.Frame(vista)
+            audio.grid(row=8, column=0, sticky="ew", pady=(8, 0))
+            self.boton_auto = ttk.Button(audio, text="Activar narración", command=self.cambiar_narracion)
+            self.boton_auto.pack(side="left")
+            self.modo_voz = ttk.Combobox(audio, state="readonly", values=MODOS, width=13)
+            self.modo_voz.current(0)
+            self.modo_voz.pack(side="left", padx=6)
+            ttk.Label(audio, textvariable=self.estado_voz, wraplength=205).pack(side="left")
+            self.raiz.bind("<Destroy>", lambda e: self.parar_voz.set()
+                           if e.widget == self.raiz and self.parar_voz else None, add="+")
+        self.boton_voz = ttk.Button(modos, text="Probar comentarista", command=self.probar_comentarista)
+        self.boton_voz.pack(side="left")
 
         self.ayuda_online = ttk.Label(vista, text="Vincula Discord y usa Crear o Unirse para jugar por Internet.",
                                       wraplength=505)
@@ -277,6 +354,10 @@ class Ventana:
                                          command=self.restaurar_sala)
         self.boton_restaurar.grid(row=5, column=0, sticky="w", pady=(8, 0))
         if LINUX:
+            ttk.Button(vista, text="Catálogo de voces…", command=lambda: abrir_catalogo(self.raiz)).grid(
+                row=4, column=0, sticky="e", pady=(8, 0))
+            ttk.Button(vista, text="Texto a voz…", command=lambda: abrir_editor(self.raiz)).grid(
+                row=5, column=0, sticky="e", pady=(8, 0))
             ttk.Label(vista, text="Wine o Proton").grid(row=6, column=0, sticky="w", pady=(12, 4))
             fila = ttk.Frame(vista)
             fila.grid(row=7, column=0, sticky="ew")
@@ -416,7 +497,7 @@ class Ventana:
         except Exception as error:
             messagebox.showerror("Partida base", str(error), parent=self.raiz)
             return
-        aviso = ("Cierra SSSS. Se instalará la partida base y se activará el desbloqueo de personajes. "
+        aviso = ("Cierra SSSS. Se aplicarán los escenarios, las compras y las monedas de la partida base y se activará el desbloqueo de personajes. "
                  "Si se modifica tu partida, se guardará una copia.")
         titulo = "Aplicar monedas" if solo_monedas else "Instalar partida base"
         if solo_monedas:

@@ -1,0 +1,18 @@
+0.00s Modo vs. Juega una pelea local. Al volver al menú pulsa Ctrl+C en la terminal.
+9.17s SOLICITUD canal=25 banco=MENU_VC retorno=5fdfbc
+9.19s SOLICITUD canal=26 banco=MENU_VC retorno=5fdfbc
+27.96s SOLICITUD canal=27 banco=BBA/BBA_SRU_RSH retorno=5fdfbc
+27.99s SOLICITUD canal=29 banco=BBA__VC/BBA_SRU_RSH_VC retorno=5fdfbc
+28.11s SOLICITUD canal=28 banco=BBA/BBA_IKI_HYT retorno=5fdfbc
+28.14s SOLICITUD canal=30 banco=BBA__VC/BBA_IKI_HYT_VC retorno=5fdfbc
+28.67s SOLICITUD canal=15 banco=STAGE/AMB_07 retorno=5fdfbc
+28.69s SOLICITUD canal=3 banco=BT_NAR_SYSTEM_VC retorno=5fdfbc
+28.71s SOLICITUD canal=10 banco=BT_RUS_SE retorno=5fdfbc
+28.74s SOLICITUD canal=14 banco=BBA/bba_com retorno=603c75
+28.76s SOLICITUD canal=6 banco=BT_SRU_SE retorno=5fdfbc
+28.78s SOLICITUD canal=8 banco=BT_IKI_SE retorno=5fdfbc
+28.81s SOLICITUD canal=7 banco=BT_SRU_VC retorno=5fdfbc
+28.83s SOLICITUD canal=9 banco=BT_IKI_VC retorno=5fdfbc
+29.92s DECISION valor=5 permite_carga_inicial=0
+29.94s SOLICITUD canal=32 banco=AP_VC retorno=5fdfbc
+56.70s Fin del diagnóstico

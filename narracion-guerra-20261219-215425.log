@@ -1,0 +1,12 @@
+0.00s Modo guerra. Juega una pelea local. Al volver al menú pulsa Ctrl+C en la terminal.
+9.21s DECISION valor=2 inicia=1
+9.30s BANCO objeto=1260c500 indicador=1
+13.10s POSIBLE_VOZ objeto=1260c500 indicador=1 dato=4
+15.40s POSIBLE_VOZ objeto=1260c500 indicador=1 dato=23
+17.90s POSIBLE_VOZ objeto=1260c500 indicador=1 dato=163
+22.46s POSIBLE_VOZ objeto=1260c500 indicador=1 dato=164
+26.23s POSIBLE_VOZ objeto=1260c500 indicador=1 dato=61
+35.08s POSIBLE_VOZ objeto=1260c500 indicador=1 dato=63
+41.38s POSIBLE_VOZ objeto=1260c500 indicador=1 dato=63
+43.56s POSIBLE_VOZ objeto=1260c500 indicador=1 dato=63
+46.08s Fin del diagnóstico
